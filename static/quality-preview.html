@@ -1,0 +1,25 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>反馈质量 · 紧凑审核预览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f8;color:#203445;font:14px/1.5 system-ui,sans-serif}main{max-width:1280px;margin:32px auto;padding:0 16px}section{background:white;border:1px solid #dce4e7;border-radius:12px;overflow:hidden}header{padding:16px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:20px;margin:0}small,.num{color:#586c78}button{font:inherit;cursor:pointer;border:1px solid #cedadd;background:white;color:inherit;padding:4px 8px;border-radius:5px}button:hover{background:#eef5f4}button[aria-pressed=true]{background:#176d64;color:white;border-color:#176d64}.scroll{max-height:74vh;overflow:auto}.line{display:grid;grid-template-columns:48px minmax(0,1fr) minmax(0,1.15fr) 172px;align-items:start;gap:16px;padding:10px 20px;border-top:1px solid #e2e9eb}.labels{position:sticky;top:0;background:#f3f7f7;color:#536873;font-size:12px;z-index:1}.text{margin:0;text-align:start;overflow-wrap:anywhere}.actions{display:flex;gap:4px;flex-wrap:wrap}.note{width:100%;font:inherit}.num{font-variant-numeric:tabular-nums}button:focus-visible,textarea:focus-visible{outline:2px solid #16766d}footer{border-top:1px solid #dde5e7;padding:8px 20px;font-size:12px;color:#586c78}@media(max-width:720px){main{padding:0 8px;margin:12px auto}.line{grid-template-columns:32px 1fr;gap:4px 8px;padding:10px}.line>*:nth-child(n+3){grid-column:2}.labels{display:none}.reply::before{content:'客服回复 · ';color:#586c78;font:12px system-ui}.actions{margin-top:4px}}
+</style>
+<main><section><header><div><h1>反馈质量</h1><small>匿名抽检 · 示例数据</small></div><span id="progress" aria-live="polite"></span></header><div class="scroll"><div class="line labels"><span>序号</span><span>玩家反馈</span><span>客服回复</span><span>检查结果</span></div><div id="rows"></div></div><footer>可直接修改判定，备注按需展开。本页操作仅用于预览。</footer></section></main>
+<script>
+const samples=[
+['لم تصلني مكافأة الحدث بعد انتهاء الجولة.','أرسل لنا وقت الجولة واسم الحدث حتى نتحقق من السجل.'],
+['登录后一直停在加载页面。','请提供设备型号和系统版本，我们会核对登录记录。'],
+['كيف أغير اسمي داخل اللعبة؟','افتح الملف الشخصي واضغط على رمز التعديل بجانب الاسم.'],
+['昨天提交的反馈有进展吗？','您的问题已转交技术组，处理后会在此工单回复。'],
+['买了礼包，只收到了金币，其他奖励在哪里？','请先查看游戏内邮件。若没有附件，请告知订单时间，我们会核对发放记录。'],
+['لا أستطيع سماع أصدقائي في الغرفة الصوتية.','هل يظهر رمز كتم الصوت؟ تحقق من إعدادات الغرفة وأذونات التطبيق.'],
+['更换手机后怎么找回原来的账号？','请用原来绑定的登录方式进入。如仍无法登录，请告诉我们原角色 ID。'],
+['لماذا اختفت الصورة التي رفعتها؟','الصورة قيد المراجعة. يمكنك التحقق من حالتها في ملفك الشخصي.'],
+['活动奖励可以晚一天领吗？','领取时间以活动页显示的结束时间为准。'],
+['وصلني إشعار برسالة لكن صندوق البريد فارغ.','أعد فتح البريد وتأكد من اختيار جميع الرسائل.'],
+['我已经按上次的回复重装了，还是闪退。','谢谢你补充信息。请提供闪退发生的时间，我们会继续检查。'],
+['هل يمكنني تغيير لغة اللعبة؟','نعم، افتح الإعدادات ثم اختر اللغة التي تفضلها.']
+];
+const result=new Map(),rows=document.querySelector('#rows'),progress=document.querySelector('#progress');
+function update(){progress.textContent='已检查 '+result.size+' / '+samples.length}
+rows.innerHTML=samples.map(([q,a],i)=>`<article class="line" data-index="${i}"><span class="num">${String(i+1).padStart(2,'0')}</span><p class="text" dir="auto">${q}</p><p class="text reply" dir="auto">${a}</p><div class="actions"><button aria-pressed="false">合格</button><button aria-pressed="false">不合格</button><button aria-expanded="false">备注</button><textarea hidden class="note" rows="2" aria-label="条目 ${i+1} 备注"></textarea></div></article>`).join('');
+rows.onclick=e=>{const b=e.target.closest('button');if(!b)return;const row=b.closest('article');if(b.hasAttribute('aria-expanded')){const note=row.querySelector('textarea');note.hidden=!note.hidden;b.setAttribute('aria-expanded',String(!note.hidden));if(!note.hidden)note.focus();return}result.set(row.dataset.index,b.textContent);row.querySelectorAll('[aria-pressed]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));update()};update();
+</script></html>

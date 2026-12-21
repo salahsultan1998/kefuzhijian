@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="csrf-token" content="{{ csrf }}" />
+    <title>客服绩效 · 月度考核工作台</title>
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static',filename='style.css') }}"
+    />
+    <link rel="stylesheet" href="{{ url_for('static', filename='grades.css') }}" />
+    <link rel="stylesheet" href="{{ url_for('static', filename='periods.css') }}" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="logo">绩</span>客服绩效
+        <small style="margin-left: 14px">月度考核工作台</small>
+      </div>
+      <div class="save-tools">
+        <small id="save-status" role="status">正在加载…</small>
+        <button id="retry-save" hidden onclick="retrySaves()">重试保存</button>
+        <button onclick="logout()">退出登录</button>
+      </div>
+    </header>
+    <div id="app"></div>
+
+    <script src="{{ url_for('static',filename='bootstrap.js') }}"></script>
+  </body>
+</html>

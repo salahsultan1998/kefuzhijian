@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>反馈速度 · 超时工单预览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f8;color:#203445;font:14px/1.5 system-ui,sans-serif}main,dialog{background:white;border:1px solid #d9e2e6;border-radius:12px}main{max-width:820px;margin:32px auto;padding:24px}h2{margin:0;font-size:19px}p,small{color:#617581}table{width:100%;border-collapse:collapse}th,td{padding:13px 6px;text-align:left;border-bottom:1px solid #e8edef}th{font-size:12px;color:#617581}button{font:inherit;cursor:pointer}.count{background:none;border:0;color:#096e65;text-decoration:underline;text-underline-offset:3px;padding:3px 8px}.close{border:1px solid #d6dfe3;background:white;border-radius:6px;padding:4px 12px}dialog{width:min(610px,94vw);padding:0;color:inherit}dialog::backdrop{background:#152e4059}header{display:flex;align-items:center;justify-content:space-between;padding:16px 20px 10px}header p{margin:3px 0 0;font-size:12px}.scroll{overflow:auto;max-height:min(55vh,360px);border-top:1px solid #dae3e7}.cols,summary{display:grid;grid-template-columns:18px 1.3fr 1fr 1fr;gap:8px;align-items:center;padding:8px 16px}.cols{position:sticky;top:0;background:#f3f7f7;color:#59707a;font-size:12px}.cols :last-child,strong{text-align:right}summary{cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}summary:before{content:'›';color:#647987}details[open] summary:before{content:'⌄'}details{border-bottom:1px solid #e8edef}details p{margin:0;padding:2px 20px 10px 42px;font-size:13px}strong{color:#96511b;font-weight:600}footer{padding:8px 18px;color:#647987;font-size:12px}button:focus-visible,summary:focus-visible{outline:2px solid #16766d;outline-offset:-2px}
+
+dialog{width:min(1000px,95vw)}header{padding:18px 24px}.scroll{height:min(72vh,720px);max-height:none;scrollbar-gutter:stable}.ticket{padding:12px 24px;border-bottom:1px solid #dce5e8}.ticket:nth-child(even){background:#f8fafb}.meta{display:flex;align-items:baseline;gap:6px 20px;flex-wrap:wrap;font-size:13px;color:#526977}.meta b{color:#203445}.meta strong{margin-left:auto}.copy{display:grid;grid-template-columns:60px 1fr;gap:3px 10px;margin:8px 0 0}.copy dt{color:#617581}.copy dd{margin:0;overflow-wrap:anywhere}.copy dd[dir]{text-align:start}
+</style>
+<main><h2>反馈速度</h2><p>点击超时条数查看工单。处理时长超过 360 分钟计为超时。</p><table><thead><tr><th>远程客服</th><th>平均分钟</th><th>超时条数</th><th>超时率</th><th>反馈数</th></tr></thead><tbody></tbody></table></main>
+<dialog aria-labelledby="title"><header><div><h2 id="title"></h2><p id="meta"></p></div><button class="close" autofocus>关闭</button></header><div class="scroll"><div id="rows"></div></div><footer>预览使用虚构的玩家 ID、反馈与回复</footer></dialog>
+<script>
+const staff=[['nour',29.5,23,1.6,1462],['rania',12.5,8,0.6,1240],['rana',10,40,4.1,969],['malak',7.5,29,2.8,1041],['hana',9.7,25,3.6,690],['mido',7.5,29,1.5,1978]];
+const dialog=document.querySelector('dialog');
+document.querySelector('tbody').innerHTML=staff.map(([name,avg,n,rate,total],i)=>`<tr><td>${name}</td><td>${avg}</td><td><button class="count" data-index="${i}" aria-label="查看 ${name} 的 ${n} 条超时工单">${n}</button></td><td>${rate}%</td><td>${total}</td></tr>`).join('');
+document.querySelector('tbody').onclick=e=>{
+  if(!e.target.matches('button'))return;
+  const [name,,n]=staff[e.target.dataset.index];
+  document.querySelector('#title').textContent=name+' · 超时工单';
+  document.querySelector('#meta').textContent=n+' 条 · 阈值 6 小时 · 按处理时长降序';
+  document.querySelector('#rows').innerHTML=Array.from({length:n},(_,i)=>{
+    const minutes=362+(n-i)*9;
+    const day=String(i%28+1).padStart(2,'0');
+    const finish=480+minutes;
+    return `<article class="ticket"><div class="meta"><b>反馈 ID　EX-${1001+i}</b><span>玩家 ID　${80021+i}</span><strong>${Math.floor(minutes/60)} 小时 ${minutes%60} 分钟</strong></div><div class="meta"><span>反馈时间　11-${day} 08:00</span><span>处理时间　11-${day} ${Math.floor(finish/60)}:${String(finish%60).padStart(2,'0')}</span></div><dl class="copy"><dt>玩家反馈</dt><dd dir="auto">${i%2?'لم تصلني مكافأة المهمة، هل يمكن التحقق؟':'登录时提示连接失败，重试后仍然无法进入。'}</dd><dt>客服回复</dt><dd dir="auto">${i%2?'سنراجع سجل المهمة ونتحقق من حالة المكافأة.':'请重新连接后再试一次，如仍有问题请提供报错截图。'}</dd></dl></article>`;
+  }).join('');
+  dialog.showModal();
+  document.querySelector('.scroll').scrollTop=0;
+};
+document.querySelector('.close').onclick=()=>dialog.close();
+</script></html>

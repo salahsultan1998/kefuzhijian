@@ -1,0 +1,19 @@
+.grade-panel h2 { margin: 0 0 4px; }
+.grade-panel .grades { min-width: 960px; }
+.grade-panel .grades th:first-child { position: sticky; left: 0; background: white; }
+.grade-panel .grades th, .grade-panel .grades td { vertical-align: top; }
+.grade-tools { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.grade-tools button:disabled { background: #edf1f2; color: #546874; border-color: #dce3e3; cursor: default; }
+.grade-panel .override-link { padding: 4px; border: 0; color: #12695f; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.grade-panel small { color: #546874; }
+.grade-panel .grades tbody th { color: #203344; }
+.override-notes h3 { font-size: 16px; font-weight: 600; }
+.override-notes ul { list-style: none; padding: 0; }
+.override-notes li { padding: 12px 0; border-top: 1px solid #e2e9eb; font-size: 14px; }
+.override-notes li div { white-space: pre-wrap; overflow-wrap: anywhere; }
+dialog.override-editor { width: min(440px, 94vw); border: 1px solid #dce3e3; padding: 24px; color: #203344; border-radius: 12px; }
+.override-editor::backdrop { background: #18293966; }
+.override-editor p { margin: 8px 0; }
+.override-editor .grade-tools { margin-top: 16px; }
+.grade-panel :focus-visible, .override-editor :focus-visible { outline: 2px solid #16776f; outline-offset: 2px; }
+@media (max-width: 960px) { .grade-panel > .row { flex-wrap: wrap; } }
