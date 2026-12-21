@@ -1,0 +1,154 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ReviewPage } from './static/review-page.mjs';
+
+function page(options = {}) {
+  return new ReviewPage({
+    name: '反馈质量', total: 25, entries: {},
+    position: {size: 10, page: 0, filter: '全部'}, readonly: false, ...options,
+  });
+}
+
+for (const [name, good, bad] of [
+  ['反馈质量', '合格', '不合格'],
+  ['内容审核', '正常', '错误'],
+  ['封禁处理', '正常', '错误'],
+]) {
+  test(name + ' confirms one batch after flushing drafts, retaining legacy comments', async () => {
+    const view = page({name, entries: {1: {comment: '旧备注'}, 3: {status: bad}}});
+    view.edit(0, {status: bad});
+    view.edit(0, {comment: '复核'});
+    view.edit(2, {status: '无法判断'});
+    const {done, drafts, bad: errors, skip, pending} = view.summary();
+    assert.deepEqual([done, drafts, errors, skip, pending], [1, 2, 2, 1, 9]);
+    const calls = [];
+    await view.confirm({
+      flushDrafts: async () => calls.push('flush'),
+      savePage: async changes => {
+        calls.push('save');
+        assert.deepEqual(Object.keys(changes), ['0','1','2','4','5','6','7','8','9']);
+        assert.deepEqual(changes[0].before, view.entries[0]);
+        assert.deepEqual(changes[0].after, {status: bad, comment: '复核'});
+        assert.deepEqual(changes[1].after, {status: good, comment: '旧备注'});
+        assert.equal(changes[2].after.status, '无法判断');
+        assert.deepEqual(changes[4], {before: null, after: {status: good}});
+        assert.equal(view.summary().done, 1);
+      },
+    });
+    assert.deepEqual(calls, ['flush', 'save']);
+    assert.equal(view.summary().done, 10);
+    assert.equal(view.summary().drafts, 0);
+    assert.equal(view.visible[0], 10);
+  });
+}
+
+test('reopening and undoing a decision restores the original, including its note', () => {
+  const original = {status: '不合格', comment: '原备注'};
+  const view = page({entries: {4: {...original}}});
+  view.edit(4, {status: '合格'});
+  assert.equal(view.summary().done, 0);
+  assert.equal(view.entries[4].draft.comment, '原备注');
+  view.edit(4, {status: '不合格'});
+  assert.deepEqual(view.entries[4], original);
+  assert.equal(view.summary().done, 1);
+  assert.equal(view.summary().drafts, 0);
+});
+
+test('a change under the error filter confirms the original rows only', async () => {
+  const view = page({entries: {5: {status: '不合格'}, 17: {status: '不合格'}}});
+  view.move(0, '不合格');
+  view.edit(17, {status: '合格'});
+  assert.deepEqual(view.visible, [5, 17]);
+  await view.confirm({
+    flushDrafts: async () => {},
+    savePage: async changes => assert.deepEqual(Object.keys(changes), ['17']),
+  });
+  assert.equal(view.entries[17].status, '合格');
+  assert.equal(view.entries[5].status, '不合格');
+});
+
+test('pending filter shrinks without skipping the next original indexes', async () => {
+  const view = page({entries: {0: {status: '合格'}, 4: {status: '无法判断'}}});
+  view.move(0, '待检查');
+  const expected = [1, 2, 3, 5, 6, 7, 8, 9, 10, 11];
+  assert.deepEqual(view.visible, expected);
+  await view.confirm({
+    flushDrafts: async () => {},
+    savePage: async changes => assert.deepEqual(Object.keys(changes).map(Number), expected),
+  });
+  assert.equal(view.position.filter, '待检查');
+  assert.equal(view.visible[0], 12);
+  assert.equal(view.summary().done, 12);
+});
+
+test('resize uses the filtered offset; return and pending jump use original indexes', () => {
+  const entries = Object.fromEntries(Array.from({length: 15}, (_, i) => [i, {status: '合格'}]));
+  const view = page({entries, total: 47});
+  view.move(1, '待检查');
+  view.resize(20, 28);
+  assert.equal(view.position.size, 20);
+  assert.equal(view.visible[0], 15);
+  assert.ok(view.visible.includes(28));
+  view.returnTo(3);
+  assert.equal(view.position.filter, '全部');
+  assert.ok(view.visible.includes(3));
+  view.resize(10, 3);
+  view.jumpPending();
+  assert.ok(view.visible.includes(15));
+});
+
+for (const failAt of ['flushDrafts', 'savePage']) {
+  test(failAt + ' failure retains drafts, progress and original page', async () => {
+    const view = page();
+    view.move(1, '待检查');
+    view.edit(15, {status: '不合格'});
+    const state = () => structuredClone([view.visible, view.position, view.entries, view.summary()]);
+    const before = state();
+    const calls = [];
+    const step = name => async () => {
+      calls.push(name);
+      if (name === failAt) throw new Error('保存失败');
+    };
+    await assert.rejects(view.confirm({
+      flushDrafts: step('flushDrafts'), savePage: step('savePage'),
+    }), /保存失败/);
+    assert.deepEqual(calls, failAt === 'flushDrafts' ? ['flushDrafts'] : ['flushDrafts', 'savePage']);
+    assert.deepEqual(state(), before);
+  });
+}
+
+test('a finalized review cannot be changed or confirmed', async () => {
+  const view = page({readonly: true, entries: {1: {status: '合格'}}});
+  view.edit(1, {status: '不合格'});
+  await view.confirm({flushDrafts: assert.fail, savePage: assert.fail});
+  assert.deepEqual(view.entries, {1: {status: '合格'}});
+  assert.equal(view.position.page, 0);
+});
+
+test('a pending save locks the exact page until the server acknowledges it', async () => {
+  const view = page();
+  let release;
+  const saved = new Promise(resolve => { release = resolve; });
+  const first = view.confirm({flushDrafts: async () => {}, savePage: () => saved});
+  view.resize(20, 12);
+  view.move(1);
+  view.edit(1, {status: '不合格'});
+  await view.confirm({flushDrafts: assert.fail, savePage: assert.fail});
+  assert.equal(view.visible[0], 0);
+  assert.equal(view.position.size, 10);
+  assert.deepEqual(view.entries, {});
+  release();
+  await first;
+  assert.equal(view.summary().done, 10);
+  assert.equal(view.visible[0], 10);
+});
+
+test('export includes only confirmed decisions and leaves drafts intact', () => {
+  const entries = {
+    0: {status: '合格', draft: {status: '不合格'}},
+    1: {status: '无法判断', comment: '缺少上下文'},
+    2: {comment: '旧备注'},
+  };
+  assert.deepEqual(ReviewPage.decisions(entries), {1: entries[1]});
+  assert.equal(entries[0].draft.status, '不合格');
+});

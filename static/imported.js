@@ -18,17 +18,8 @@ function reviewEntries(name) {
   return JSON.parse(demoStorage.getItem(decisionKey(name)) || '{}');
 }
 
-function confirmed(entry) {
-  return Boolean(entry?.status && !entry.draft);
-}
-
-// Scores and exported details must never see an unconfirmed change.
 function decisions(name) {
-  const entries = reviewEntries(name);
-  for (const index in entries) {
-    if (!confirmed(entries[index])) delete entries[index];
-  }
-  return entries;
+  return ReviewPage.decisions(reviewEntries(name));
 }
 
 function anomalyCount(stats) {
@@ -49,14 +40,14 @@ function importedSpeed(data) {
       : s.late;
     return `<tr><th scope="row">${name}</th><td>${s.total}</td><td>${s.valid}</td><td>${anomalyCount(s)}</td>
       <td>${s.mean ?? '—'}</td><td>${late}</td><td>${s.valid ? (100*s.late/s.valid).toFixed(1)+'%' : '—'}</td>
-      <td>${speedGrade(data.stats[id], id) ?? '—'}</td></tr>`;
+      <td>${savedGrades.rows.find(row => row.id === id)?.cells[0].score ?? '—'}</td></tr>`;
   });
   const missing = data.preview?.sources?.feedback?.invalid;
   return `<div class="panel speed-panel"><h2>反馈速度</h2>
     <small>超时率 = 超时条数 ÷ 有效条数。超过 ${data.rules?.timeout_minutes ?? 360} 分钟计为超时，平均时长仅统计阈值内的有效工单。</small>
     ${missing ? `<p class="muted">另有 ${missing} 条反馈时间无效，无法归入考核周期，已在导入时排除。</p>` : ''}
     <div class="speed-scroll"><table><thead><tr><th>远程客服</th><th>反馈总数</th><th>有效条数</th><th>异常条数</th>
-      <th>平均分钟</th><th>超时条数</th><th>超时率</th><th>得分 / ${gradeLimits().反馈速度}</th></tr></thead>
+      <th>平均分钟</th><th>超时条数</th><th>超时率</th><th>得分 / ${scoreLimits.反馈速度}</th></tr></thead>
       <tbody>${rows.join('')}</tbody></table></div>
     ${rows.length ? '' : '<p class="muted">本周期没有匹配的反馈记录</p>'}
     ${Object.values(data.stats).some(s => s.late && !s.tickets) ? '<small>此周期仅保存了超时条数。重新导入文件可在新周期查看明细。</small>' : ''}</div>`;
@@ -106,7 +97,6 @@ function auditContent(record) {
   }).join('');
 }
 
-const reviewSizes = [10, 20, 50, 100];
 const reviewPositions = new Map();
 let review;
 
@@ -115,12 +105,6 @@ function reviewPosition(key) {
     let position;
     try { position = JSON.parse(localStorage.getItem(key)); } catch { /* Storage may be disabled. */ }
     if (!position || typeof position !== 'object') position = {};
-    if (!reviewSizes.includes(position.size)) {
-      // The old list always showed 20 records per page.
-      position.size = 50;
-      position.page = Math.floor((position.page || 0) * 20 / position.size);
-      position.top = 0;
-    }
     reviewPositions.set(key, position);
   }
   return reviewPositions.get(key);
@@ -133,35 +117,18 @@ function rememberReview(list) {
   try { localStorage.setItem(list.dataset.key, JSON.stringify(position)); } catch { /* In-memory position still works. */ }
 }
 
-function reviewIndexes(queue, entries, filter) {
-  const indexes = [];
-  queue.forEach((_, index) => {
-    const entry = entries[index];
-    const status = (entry?.draft || entry)?.status;
-    if (filter === '全部' || (filter === '待检查' ? !confirmed(entry) : status === filter))
-      indexes.push(index);
-  });
-  return indexes;
-}
-
-function reviewMark(entry) {
-  const status = (entry?.draft || entry)?.status;
-  return status === review.bad ? 'bad' : status === '无法判断' ? 'skip' : 'ok';
-}
-
-function compactReviewRow(record, index, entry) {
+function compactReviewRow(record, index) {
   const {readonly, quality} = review;
-  const mark = reviewMark(entry);
-  const comment = (entry?.draft || entry)?.comment || '';
+  const {mark, comment, status, confirmed} = review.row(index);
   const label = '第 ' + (index+1) + ' 条';
-  const actions = readonly ? `<span>${esc(entry?.status || '未确认')}</span>` :
+  const actions = readonly ? `<span>${esc(status || '未确认')}</span>` :
     `<label class="error-check"><input type="checkbox" aria-label="${label} 标为错误"
       ${mark === 'bad' ? 'checked' : ''} onchange="markReview(${index},this.checked ? review.bad : review.good)">错误</label>
     <button class="unknown" aria-label="${label} 无法判断" aria-pressed="${mark === 'skip'}"
       onclick="markReview(${index},this.getAttribute('aria-pressed') === 'true' ? review.good : '无法判断')">无法判断</button>`;
   const memo = readonly && !comment ? '' : `<button class="memo ${comment ? 'has-note' : ''}" aria-label="${label} 备注"
     aria-expanded="false" aria-controls="note-${index}" onclick="toggleReviewNote(${index})">${comment ? '已备注' : '备注'}</button>`;
-  return `<div class="quality-line${confirmed(entry) ? ' confirmed' : ''}" id="quality-row-${index}" data-index="${index}" data-mark="${mark}">
+  return `<div class="quality-line${confirmed ? ' confirmed' : ''}" id="quality-row-${index}" data-index="${index}" data-mark="${mark}">
     <span class="quality-number">${index+1}</span>
     <div class="quality-text" dir="auto">${quality ? sourceText(record.text) : auditContent(record)}${quality ? '' : `<small class="review-meta">${esc(record.type)} · ${esc(record.time)}</small>`}</div>
     <div class="quality-text" dir="auto">${esc(record.result || '（空）')}${module === '封禁处理' && record.end ? `<small class="review-meta">封禁结束时间 ${esc(record.end)}</small>` : ''}</div>
@@ -210,65 +177,53 @@ function markReview(index, status) {
 }
 
 function updateReviewDraft(index, patch) {
-  const {entries, position, good} = review;
-  const {draft, ...original} = entries[index] || {};
-  const next = {status:good, ...(draft || original), ...patch};
-  const same = next.status === (original.status || good) && (next.comment || '') === (original.comment || '');
-  entries[index] = same ? original : {...original, draft:next};
-  demoStorage.setItem(decisionKey(module), JSON.stringify(entries));
+  review.edit(index, patch);
+  demoStorage.setItem(decisionKey(module), JSON.stringify(review.entries));
   const row = $('#quality-row-'+index);
-  row.dataset.mark = reviewMark(entries[index]);
-  row.classList.toggle('confirmed', confirmed(entries[index]));
+  const {mark, confirmed} = review.row(index);
+  row.dataset.mark = mark;
+  row.classList.toggle('confirmed', confirmed);
   $('.quality-line.returned')?.classList.remove('returned');
-  position.last = index;
-  review.cursor = index;
   rememberReview($('.quality-scroll'));
   updateReviewSummary();
 }
 
 function updateReviewSummary() {
-  const {entries, visible, total, position, pages, readonly, good} = review;
-  const records = Object.values(entries);
-  const done = records.filter(confirmed).length;
-  const drafts = records.filter(entry => entry.draft).length;
-  const pending = visible.filter(index => !confirmed(entries[index]));
-  const bad = visible.filter(index => reviewMark(entries[index]) === 'bad').length;
-  const skip = visible.filter(index => reviewMark(entries[index]) === 'skip').length;
-  const next = position.page + 1 < pages;
+  const {visible, total, position, readonly, good} = review;
+  const {done, drafts, pending, revise, bad, skip, next} = review.summary();
   $('#quality-done').textContent = done;
   $('#review-drafts').textContent = drafts ? ' · '+drafts+' 条草稿' : '';
-  $('#review-counts').innerHTML = `<span>${pending.length ? '预计' : ''}${good} ${visible.length-bad-skip}</span>
+  $('#review-counts').innerHTML = `<span>${pending ? '预计' : ''}${good} ${visible.length-bad-skip}</span>
     <span class="${bad ? 'has-errors' : ''}">错误 ${bad}</span><span>无法判断 ${skip}</span>`;
   const back = $('#review-return');
   back.hidden = !Number.isInteger(position.last) || position.last < 0 || position.last >= total;
   if (!back.hidden) back.textContent = '回看第 ' + (position.last+1) + ' 条';
   const forward = $('#review-next');
-  forward.hidden = !readonly && !pending.length;
+  forward.hidden = !readonly && !pending;
   forward.disabled = !next;
   if (readonly) return;
   $('#jump-pending').disabled = done >= total;
   const button = $('#confirm-review');
-  const revise = pending.length && pending.every(index => entries[index]?.status);
-  if (pending.length) {
+  if (pending) {
     button.textContent = revise ? (next ? '保存改判并继续' : '保存改判') : (next ? '确认本页并继续' : '确认本页');
   } else {
     button.textContent = next ? '下一页' : done === total ? '已全部确认' : '返回待确认页';
   }
-  button.disabled = !pending.length && !next && done === total;
+  button.disabled = !pending && !next && done === total;
 }
 
-function changeReviewPage(page, filter, target) {
+function changeReviewPage(page, filter) {
   if (confirmingReview || !leaveForm()) return;
-  const {position} = review;
-  position.filter = filter ?? position.filter;
-  position.page = page;
-  position.top = 0;
-  $('#content').innerHTML = importedQueue(sourceData());
+  review.move(page, filter);
+  renderReview();
+}
+
+function renderReview(target) {
+  $('#content').innerHTML = reviewMarkup(sourceData().queues[module] || []);
   const list = $('.quality-scroll');
   if ($('.quality-panel').getBoundingClientRect().top < 0) $('.quality-panel').scrollIntoView({block:'start'});
   const row = target == null ? null : $('#quality-row-'+target);
   if (row) {
-    review.cursor = target;
     row.classList.add('returned');
     row.querySelector('input, button')?.focus({preventScroll:true});
     row.scrollIntoView({block:'center'});
@@ -277,103 +232,66 @@ function changeReviewPage(page, filter, target) {
 }
 
 function returnToReview(index) {
-  changeReviewPage(Math.floor(index / review.position.size), '全部', index);
+  if (confirmingReview || !leaveForm()) return;
+  renderReview(review.returnTo(index));
 }
 
 function changeReviewSize(size) {
+  if (confirmingReview || !leaveForm()) return;
   const list = $('.quality-scroll');
   const top = list.getBoundingClientRect().top + $('.quality-labels').offsetHeight;
   const anchor = [...list.querySelectorAll('[data-index]')].find(row => row.getBoundingClientRect().bottom > top);
   const index = anchor ? Number(anchor.dataset.index) : review.visible[0];
-  const filtered = reviewIndexes(sourceData().queues[module], review.entries, review.position.filter);
-  const offset = filtered.findIndex(i => i >= index);
-  review.position.size = size;
-  changeReviewPage(Math.floor(Math.max(0,offset) / size), undefined, filtered[offset]);
+  renderReview(review.resize(size, index));
 }
 
 function jumpPending() {
-  const {entries, cursor} = review;
-  const queue = sourceData().queues[module];
-  let index = queue.findIndex((_, i) => i > cursor && !confirmed(entries[i]));
-  if (index < 0) index = queue.findIndex((_, i) => !confirmed(entries[i]));
-  if (index >= 0) returnToReview(index);
+  if (confirmingReview || !leaveForm()) return;
+  renderReview(review.jumpPending());
 }
 
 async function confirmReviewPage() {
   if (confirmingReview || review.readonly || !leaveForm()) return;
-  const {entries, visible, position, good, pages} = review;
-  const changes = {};
-  // Work from the exact original indexes rendered when the page opened.
-  for (const index of visible) {
-    const before = entries[index] ?? null;
-    if (confirmed(before)) continue;
-    changes[index] = {before, after:{status:good, ...(before?.draft || before)}};
-  }
-  if (!Object.keys(changes).length) {
-    if (position.page+1 < pages) changeReviewPage(position.page+1);
-    else jumpPending();
-    return;
-  }
-
-  // A page is one transaction. Keep it out of the optimistic single-edit queue
-  // so a conflict can never turn confirmation into a partial save.
   confirmingReview = true;
   app.inert = true;
   showSync();
+  const key = decisionKey(module);
   try {
-    await drainWrites();
-    if (writes.length || saveError) return toast('请先处理未保存的草稿');
-    const key = decisionKey(module);
-    const response = await api('/api/periods/'+current.id+'/edits', {
-      key, changes, revision:current.revision || 0
+    const {target, complete} = await review.confirm({
+      flushDrafts,
+      savePage:changes => postEdits(current, key, changes)
     });
-    current.revision = response.revision;
-    stalePeriod ||= response.stale;
-    for (const [index, change] of Object.entries(changes)) entries[index] = change.after;
-    cache.set(key, JSON.stringify(entries));
+    cache.set(key, JSON.stringify(review.entries));
+    renderReview(target);
+    if (complete) toast(module+'已全部确认');
   } catch (error) {
     if (error.status === 409) stalePeriod = true;
-    toast(error.status ? error.message : '未收到确认结果，请在本页重试');
-    return;
+    toast(error.status || saveError ? error.message : '未收到确认结果，请在本页重试');
   } finally {
     confirmingReview = false;
     app.inert = false;
     showSync();
   }
+}
 
-  // The pending filter shrinks as records are confirmed. Advance by original
-  // index instead of skipping the next page of the shortened list.
-  const indexes = reviewIndexes(sourceData().queues[module], entries, position.filter);
-  const offset = indexes.findIndex(index => index > visible[visible.length-1]);
-  if (offset >= 0) changeReviewPage(Math.floor(offset / position.size));
-  else if (Object.values(entries).filter(confirmed).length < review.total) {
-    review.cursor = visible[visible.length-1];
-    jumpPending();
-  } else {
-    changeReviewPage(position.page, indexes.length ? position.filter : '全部');
-    toast(module+'已全部确认');
-  }
+function reviewPositionKey() {
+  return 'review-position:' + current.id + ':' + module;
 }
 
 function importedQueue(data) {
   const queue = data.queues[module] || [];
-  const entries = reviewEntries(module);
-  const readonly = current.status === '已完成';
-  const quality = module === '反馈质量';
-  const [good,bad] = quality ? ['合格','不合格'] : ['正常','错误'];
-  const filters = ['全部', '待检查', good, bad, '无法判断'];
-  const key = 'review-position:' + current.id + ':' + module;
-  const position = reviewPosition(key);
-  if (!filters.includes(position.filter)) position.filter = '全部';
-  const indexes = reviewIndexes(queue, entries, position.filter);
-  const pages = Math.max(1, Math.ceil(indexes.length / position.size));
-  position.page = Number.isInteger(position.page) ? Math.max(0, Math.min(position.page, pages-1)) : 0;
-  const start = position.page * position.size;
-  const visible = indexes.slice(start, start+position.size);
-  review = {entries, visible, position, pages, quality, good, bad, readonly, total:queue.length, cursor:(visible[0] ?? 0)-1};
-  const rows = visible.map(index => compactReviewRow(queue[index], index, entries[index]));
+  review = new ReviewPage({
+    name:module, total:queue.length, entries:reviewEntries(module),
+    readonly:current.status === '已完成', position:reviewPosition(reviewPositionKey())
+  });
+  return reviewMarkup(queue);
+}
+
+function reviewMarkup(queue) {
+  const {position, visible, start, pages, filters, bad, readonly, quality} = review;
+  const rows = visible.map(index => compactReviewRow(queue[index], index));
   const options = filters.map(value => `<option value="${value}" ${value === position.filter ? 'selected' : ''}>${value === bad ? '错误' : value}</option>`);
-  const sizes = reviewSizes.map(n => `<option ${n === position.size ? 'selected' : ''}>${n}</option>`);
+  const sizes = ReviewPage.sizes.map(n => `<option ${n === position.size ? 'selected' : ''}>${n}</option>`);
   const range = visible.length ? `第 ${start+1}–${start+visible.length} 条 · ${position.page+1} / ${pages} 页` : '0 条';
   const view = review;
   queueMicrotask(() => {
@@ -388,7 +306,7 @@ function importedQueue(data) {
       <label class="review-size">每页<select aria-label="每页条数" onchange="changeReviewSize(Number(this.value))">${sizes.join('')}</select>条</label>
       ${readonly ? '' : '<button id="jump-pending" onclick="jumpPending()">下一条待审</button>'}
     </div>
-    <div class="quality-scroll" data-key="${esc(key)}" onscroll="rememberReview(this)">
+    <div class="quality-scroll" data-key="${esc(reviewPositionKey())}" onscroll="rememberReview(this)">
       <div class="quality-line quality-labels"><span>序号</span><span>${quality ? '玩家反馈' : module === '封禁处理' ? '举报内容' : '审核内容'}</span><span>${quality ? '客服回复' : '原处理结果'}</span><span>${readonly ? '检查结果' : '标记与备注'}</span></div>
       ${rows.join('') || `<p class="muted">${queue.length ? '没有符合筛选条件的条目' : '本周期没有抽检样本'}</p>`}
     </div>

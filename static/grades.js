@@ -1,99 +1,17 @@
-const reviewColumns = ['反馈质量', '内容审核', '封禁处理'];
-const manualColumns = [
-  ['竞品报告', 'score', '竞品完成度'], ['竞品报告', 'quality', '竞品质量'],
-  ['游戏体验', 'score', '游戏体验'], ['建议', 'score', '建议'], ['临时任务', 'score', '临时任务']
-];
-
-function gradeLimits() {
-  return sourceData().final?.limits ?? scoreLimits;
-}
-
-function weightedGrade(passed, count, limit) {
-  return count ? Math.round(passed * Math.round(limit * 100) / count) / 100 : null;
-}
-
-function validGrade(raw, limit) {
-  if (raw == null || typeof raw === 'boolean' || !String(raw).trim()) return null;
-  const score = Number(raw);
-  return Number.isFinite(score) && score >= 0 && score <= limit && Number(score.toFixed(2)) === score
-    ? score : null;
-}
+const {reviews:reviewColumns, manual:manualColumns} = JSON.parse($('#grade-columns').textContent);
 
 function gradeOverrides() {
   return JSON.parse(demoStorage.getItem('overrides:' + current.id) || '{}');
 }
 
-function unavailableGrade(id, column, note) {
-  const item = gradeOverrides()[id + ':' + column];
-  const score = validGrade(item?.score, gradeLimits()[column]);
-  const reason = typeof item?.reason === 'string' ? item.reason.trim() : '';
-  if (score !== null && reason) return {score, reason, eligible:true, note};
-  return {score:null, eligible:true, note};
-}
-
-function speedGrade(stats, id) {
-  const final = sourceData().final;
-  if (final) return final.grades.rows.find(row => row.id === id)?.cells[0].score ?? null;
-  if (!stats?.valid) return unavailableGrade(id, '反馈速度', '无有效时长').score;
-  return weightedGrade(stats.valid - stats.late, stats.valid, gradeLimits().反馈速度);
-}
-
-function periodGrades() {
-  const data = sourceData();
-  if (data.final) return data.final.grades;
-  const limits = gradeLimits();
-  const columns = ['反馈速度', ...reviewColumns, ...manualColumns.map(c => c[2])];
-  const maximum = columns.reduce((sum, column) => sum + Math.round(limits[column] * 100), 0) / 100;
-  const reviews = reviewColumns.map(name => [name, decisions(name)]);
-  const manual = manualColumns.map(([name]) => JSON.parse(manualValues(name)));
-  const rows = current.agents.map(([id, name]) => {
-    let pending = false;
-    const stats = data.stats[id];
-    const cells = [stats?.valid ? {score:speedGrade(stats, id), note:''}
-      : unavailableGrade(id, '反馈速度', '无有效时长')];
-    for (const [column, saved] of reviews) {
-      const [good, bad] = column === '反馈质量' ? ['合格','不合格'] : ['正常','错误'];
-      let count = 0, checked = 0, judged = 0, passed = 0;
-      (data.queues[column] || []).forEach((record, index) => {
-        if (record.owner !== id) return;
-        count++;
-        const status = saved[index]?.status;
-        if (status === good || status === bad) {
-          checked++;
-          judged++;
-          if (status === good) passed++;
-        } else if (status === '无法判断') checked++;
-      });
-      if (!judged && checked === count) {
-        cells.push(unavailableGrade(id, column, count ? '全部无法判断' : '无样本'));
-      } else {
-        if (checked !== count) pending = true;
-        cells.push({score:weightedGrade(passed, judged, limits[column]), note:`${checked}/${count} 已查`});
-      }
-    }
-    manualColumns.forEach(([, field, column], index) => {
-      const raw = manual[index][id+'-'+field];
-      const score = validGrade(raw, limits[column]);
-      let note = '';
-      if (score === null) note = raw == null || !String(raw).trim() ? '未录入' : '分数无效';
-      cells.push({score, note});
-    });
-    const total = !pending && cells.every(cell => cell.score !== null)
-      ? cells.reduce((sum, cell) => sum + Math.round(cell.score * 100), 0) / 100 : null;
-    return {id, name, cells, total};
-  });
-  const completed = rows.filter(row => row.total !== null).length;
-  return {columns, rows, completed, maximum, complete:rows.length > 0 && completed === rows.length};
-}
-
 function editOverride(rowIndex, columnIndex) {
   if (current.status === '已完成') return;
-  const grades = periodGrades();
+  const grades = savedGrades;
   const row = grades.rows[rowIndex];
   const cell = row.cells[columnIndex];
   if (!cell.eligible) return;
   const column = grades.columns[columnIndex];
-  const limit = gradeLimits()[column];
+  const limit = scoreLimits[column];
   const dialog = document.createElement('dialog');
   dialog.className = 'override-editor';
   dialog.setAttribute('aria-labelledby', 'override-heading');
@@ -138,7 +56,7 @@ function editOverride(rowIndex, columnIndex) {
 }
 
 function gradeTable(grades, editable = false) {
-  const limits = gradeLimits();
+  const limits = scoreLimits;
   const rows = grades.rows.map((row, rowIndex) => {
     const cells = row.cells.map((cell, colIndex) => {
       const label = cell.score === null ? '补录' : '已补录';
@@ -175,7 +93,7 @@ function gradeStatus(grades) {
 }
 
 function gradesView() {
-  const grades = periodGrades();
+  const grades = savedGrades;
   const locked = current.status === '已完成';
   return `<div class="panel grade-panel"><div class="row"><div><h2>周期成绩</h2><small>${gradeStatus(grades)}</small></div>
     <div class="grade-tools"><button onclick="exportGrades()" ${current.unassigned ? 'disabled' : ''}>导出成绩报告</button>
@@ -188,7 +106,7 @@ function gradesView() {
 
 async function exportGrades() {
   if (current.unassigned || !await flushEdits()) return;
-  const grades = periodGrades();
+  const grades = savedGrades;
   const label = sourceData().final ? '定稿' : '草稿';
   const title = `${esc(current.name)} · 成绩报告（${label}）`;
   const html = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>${title}</title>

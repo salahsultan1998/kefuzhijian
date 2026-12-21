@@ -1,0 +1,145 @@
+// A page keeps the original sample indexes until navigation or a successful save.
+function confirmed(entry) {
+  return Boolean(entry?.status && !entry.draft);
+}
+
+export class ReviewPage {
+  static sizes = [10, 20, 50, 100];
+
+  static decisions(entries) {
+    return Object.fromEntries(Object.entries(entries).filter(([, entry]) => confirmed(entry)));
+  }
+
+  constructor({name, total, entries, position = {}, readonly = false}) {
+    this.total = total;
+    this.entries = entries;
+    this.readonly = readonly;
+    this.quality = name === '反馈质量';
+    this.good = this.quality ? '合格' : '正常';
+    this.bad = this.quality ? '不合格' : '错误';
+    this.filters = ['全部', '待检查', this.good, this.bad, '无法判断'];
+    this.position = position;
+    if (!ReviewPage.sizes.includes(position.size)) {
+      // Positions saved before page sizes were selectable used 20 rows.
+      position.size = 50;
+      position.page = Math.floor((position.page || 0) * 20 / position.size);
+      position.top = 0;
+    }
+    const top = position.top;
+    this.move(position.page, position.filter);
+    position.top = top || 0;
+  }
+
+  row(index) {
+    const entry = this.entries[index];
+    const value = entry?.draft || entry;
+    const mark = value?.status === this.bad ? 'bad' : value?.status === '无法判断' ? 'skip' : 'ok';
+    return {mark, comment:value?.comment || '', status:value?.status, confirmed:confirmed(entry)};
+  }
+
+  #indexes() {
+    const {filter} = this.position;
+    const indexes = [];
+    for (let i = 0; i < this.total; i++) {
+      const entry = this.entries[i];
+      if (filter === '全部' || (filter === '待检查' ? !confirmed(entry) : (entry?.draft || entry)?.status === filter))
+        indexes.push(i);
+    }
+    return indexes;
+  }
+
+  move(page, filter = this.position.filter, target) {
+    if (this.saving) return;
+    const pos = this.position;
+    pos.filter = this.filters.includes(filter) ? filter : '全部';
+    const indexes = this.#indexes();
+    this.pages = Math.max(1, Math.ceil(indexes.length / pos.size));
+    pos.page = Number.isInteger(page) ? Math.max(0, Math.min(page, this.pages - 1)) : 0;
+    pos.top = 0;
+    this.start = pos.page * pos.size;
+    this.visible = indexes.slice(this.start, this.start + pos.size);
+    this.cursor = target ?? (this.visible[0] ?? 0) - 1;
+    return target;
+  }
+
+  resize(size, anchor) {
+    if (this.saving || !ReviewPage.sizes.includes(size)) return;
+    const indexes = this.#indexes();
+    const offset = indexes.findIndex(index => index >= anchor);
+    this.position.size = size;
+    return this.move(Math.floor(Math.max(0, offset) / size), this.position.filter, indexes[offset]);
+  }
+
+  returnTo(index) {
+    return this.move(Math.floor(index / this.position.size), '全部', index);
+  }
+
+  jumpPending() {
+    for (let step = 1; step <= this.total; step++) {
+      const index = (this.cursor + step) % this.total;
+      if (!confirmed(this.entries[index])) return this.returnTo(index);
+    }
+  }
+
+  edit(index, patch) {
+    if (this.readonly || this.saving || !this.visible.includes(index)) return;
+    const {draft, ...original} = this.entries[index] || {};
+    const next = {status:this.good, ...(draft || original), ...patch};
+    const same = next.status === (original.status || this.good) && (next.comment || '') === (original.comment || '');
+    this.entries[index] = same ? original : {...original, draft:next};
+    this.position.last = this.cursor = index;
+  }
+
+  summary() {
+    const records = Object.values(this.entries);
+    const pending = this.visible.filter(index => !confirmed(this.entries[index]));
+    const marks = this.visible.map(index => this.row(index).mark);
+    return {
+      done:records.filter(confirmed).length,
+      drafts:records.filter(entry => entry.draft).length,
+      pending:pending.length,
+      revise:pending.length > 0 && pending.every(index => this.entries[index]?.status),
+      bad:marks.filter(mark => mark === 'bad').length,
+      skip:marks.filter(mark => mark === 'skip').length,
+      next:this.position.page + 1 < this.pages
+    };
+  }
+
+  async confirm({flushDrafts, savePage}) {
+    if (this.readonly || this.saving) return;
+    const changes = {};
+    for (const index of this.visible) {
+      const before = this.entries[index] ?? null;
+      if (!confirmed(before))
+        changes[index] = {before, after:{status:this.good, ...(before?.draft || before)}};
+    }
+    const pos = this.position;
+    if (!Object.keys(changes).length) {
+      if (pos.page + 1 < this.pages) this.move(pos.page + 1);
+      else return {target:this.jumpPending()};
+      return {};
+    }
+
+    // One batch, outside the per-field retry queue. Failure leaves the page intact.
+    this.saving = true;
+    try {
+      await flushDrafts();
+      await savePage(changes);
+      for (const [index, change] of Object.entries(changes)) this.entries[index] = change.after;
+    } finally {
+      this.saving = false;
+    }
+
+    // With a shrinking pending filter the next batch may still be on page 1.
+    this.cursor = this.visible.at(-1);
+    const indexes = this.#indexes();
+    const offset = indexes.findIndex(index => index > this.cursor);
+    if (offset >= 0) this.move(Math.floor(offset / pos.size));
+    else if (this.summary().done < this.total) return {target:this.jumpPending()};
+    else {
+      this.move(pos.page, indexes.length ? pos.filter : '全部');
+      return {complete:true};
+    }
+    return {};
+  }
+}

@@ -11,7 +11,9 @@ from datetime import timedelta
 from flask import Flask, g, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from periods import imported_periods, install_period_routes, overview
+from grading import MANUAL, REVIEWS
+from period_records import PeriodRecords, reserved_key
+from periods import install_period_routes
 
 
 def create_app(config=None):
@@ -103,27 +105,17 @@ def create_app(config=None):
     def index():
         if not session.get('user_id'):
             return redirect(url_for('login'))
-        return render_template('index.html', csrf=csrf())
+        return render_template('index.html', csrf=csrf(), reviews=REVIEWS, manual=MANUAL)
 
     install_period_routes(app, db)
 
     @app.get('/api/state')
     def all_state():
-        state = {row['key']: row['value'] for row in db().execute(
-            """SELECT key,value FROM state WHERE user_id=?
-               AND key != 'demo-periods'
-               AND key NOT GLOB 'import:*' AND key NOT GLOB 'decisions:*'
-               AND key NOT GLOB 'scores-*' AND key NOT GLOB 'overrides:*'
-               AND key NOT GLOB 'audit-demo-*' AND key NOT GLOB 'demo-reviews-*'""",
-            (session['user_id'],))}
-        periods = imported_periods(overview(db()))
-        if periods:
-            state['demo-periods'] = json.dumps(periods, ensure_ascii=False)
-        return jsonify(state)
+        return jsonify(PeriodRecords(db(), session['user_id']).public_state())
 
     @app.route('/api/state/<path:key>', methods=['PUT', 'DELETE'])
     def write_state(key):
-        if key == 'demo-periods' or key.startswith(('import:', 'decisions:', 'scores-', 'overrides:')):
+        if reserved_key(key):
             return jsonify(error='请刷新页面使用最新的周期保存接口'), 409
         if not key or len(key) > 500:
             return jsonify(error='无效的记录名称'), 400

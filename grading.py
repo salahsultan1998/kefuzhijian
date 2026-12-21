@@ -1,6 +1,6 @@
-"""Calculate the grades stored when the supervisor finalizes a period."""
-import json
+"""Calculate saved previews and final grades with the same scoring rules."""
 import math
+from dataclasses import dataclass, field
 
 REVIEWS = ('反馈质量', '内容审核', '封禁处理')
 MANUAL = (
@@ -10,7 +10,15 @@ MANUAL = (
     ('建议', 'score', '建议'),
     ('临时任务', 'score', '临时任务'),
 )
+MANUAL_FIELDS = {(module, field): column for module, field, column in MANUAL}
 COLUMNS = ['反馈速度', *REVIEWS, *(column for _, _, column in MANUAL)]
+
+
+@dataclass
+class GradeInputs:
+    reviews: dict[str, dict[int, dict]] = field(default_factory=dict)
+    manual: dict[tuple[str, str], object] = field(default_factory=dict)
+    overrides: dict[tuple[str, str], dict] = field(default_factory=dict)
 
 
 def validate_limits(limits):
@@ -61,20 +69,13 @@ def confirmed_status(record):
     return None if 'draft' in record else record.get('status')
 
 
-def build_grades(period, data, state, limits):
+def build_grades(period, data, inputs: GradeInputs, limits, *, preview=False):
     validate_limits(limits)
-    if unassigned_count(period, data):
+    # Legacy periods may contain unmapped samples. Keep them readable, but
+    # never let a partial roster authorize an override or finalization.
+    unassigned = unassigned_count(period, data)
+    if unassigned and not preview:
         raise ValueError('有样本无法对应到周期客服名单，请核对名单后重新导入')
-    period_id = period['id']
-    overrides = json.loads(state.get('overrides:' + period_id, '{}'))
-    manual = {}
-    for module, _, _ in MANUAL:
-        key = f'scores-{period_id}{module}'
-        legacy = f"scores-{period['name']}{module}"
-        manual[module] = json.loads(state.get(key, state.get(legacy, '{}')))
-
-    reviews = {module: json.loads(state.get(f'decisions:{period_id}:{module}', '{}'))
-               for module in REVIEWS}
     rows = []
     for agent, name in period['agents']:
         stats = data['stats'].get(agent, {})
@@ -82,27 +83,28 @@ def build_grades(period, data, state, limits):
         if valid:
             speed = dict(score=_weighted(valid - stats['late'], valid, limits['反馈速度']), note='')
         else:
-            speed = _unavailable('无有效时长', overrides.get(f'{agent}:反馈速度'), limits['反馈速度'])
+            speed = _unavailable('无有效时长', inputs.overrides.get((agent, '反馈速度')), limits['反馈速度'])
         cells = [speed]
         pending = False
-        for module, saved in reviews.items():
+        for module in REVIEWS:
+            saved = inputs.reviews.get(module, {})
             good, bad = ('合格', '不合格') if module == '反馈质量' else ('正常', '错误')
-            statuses = [confirmed_status(saved.get(str(i), {}))
+            statuses = [confirmed_status(saved.get(i, {}))
                         for i, record in enumerate(data['queues'].get(module, []))
-                        if record['owner'] == agent]
+                        if record.get('owner') == agent]
             passed = statuses.count(good)
             judged = passed + statuses.count(bad)
             checked = judged + statuses.count('无法判断')
             count = len(statuses)
             if not judged and checked == count:
                 note = '全部无法判断' if count else '无样本'
-                cells.append(_unavailable(note, overrides.get(f'{agent}:{module}'), limits[module]))
+                cells.append(_unavailable(note, inputs.overrides.get((agent, module)), limits[module]))
             else:
                 pending |= checked != count
                 score = _weighted(passed, judged, limits[module]) if judged else None
                 cells.append(dict(score=score, note=f'{checked}/{count} 已查'))
-        for module, field, column in MANUAL:
-            raw = manual[module].get(f'{agent}-{field}')
+        for _, _, column in MANUAL:
+            raw = inputs.manual.get((agent, column))
             score = parse_score(raw, limits[column])
             note = ''
             if score is None:
@@ -115,5 +117,5 @@ def build_grades(period, data, state, limits):
 
     completed = sum(row['total'] is not None for row in rows)
     return dict(columns=COLUMNS, rows=rows, completed=completed,
-                complete=bool(rows) and completed == len(rows),
+                complete=not unassigned and bool(rows) and completed == len(rows),
                 maximum=sum(round(limits[c] * 100) for c in COLUMNS) / 100)

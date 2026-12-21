@@ -60,4 +60,17 @@ python app.py
 
 数据按主管账号隔离。请备份 `instance/support.sqlite3`，妥善保管 `instance/session.key`。旧周期未保留的来源编号和行号无法从抽样结果还原。旧版软删除的真实周期可在归档查看。样本无法匹配客服名单的历史版本需要核对名单后另建版本。
 
-执行 `python -m unittest -v` 可运行临时数据库测试。验收记录见 [平台检查清单](平台检查清单.md)。
+## 代码与回归测试
+
+- [审核页](static/review-page.mjs) 管理三个队列的分页、筛选、草稿和整页确认。[审核界面](static/imported.js) 负责显示样本与处理输入。
+- [计分规则](grading.py) 统一计算反馈速度、成绩预览和定稿结果。浏览器在保存修改后按需读取最新成绩，导出前核对周期版本与评分配置。
+- [周期记录](period_records.py) 按账号和版本读取数据。早期周期只有在缺少按 ID 保存的记录时才使用同名旧分数。新建版本独立计分。
+
+在项目目录运行以下命令。Python 测试使用临时数据库，审核页测试使用 Node.js 内置测试工具，无需安装 npm 依赖。
+
+```sh
+python -m unittest -v
+node --test test_review_page.mjs
+```
+
+相关说明见[考核术语](GLOSSARY.md)和[平台检查清单](平台检查清单.md)。

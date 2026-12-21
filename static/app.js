@@ -160,18 +160,19 @@ async function openPeriod(index, selected) {
   app.setAttribute('inert', '');
   syncLabel.textContent = '正在加载周期…';
   try {
-    const {period, state, limits} = await api('/api/periods/'+item.id);
+    const {period, state, limits, grades} = await api('/api/periods/'+item.id);
     cache.clear();
     for (const [key, value] of Object.entries(state)) cache.set(key, value);
     loadedPeriod = null;
     current = periods[index] = period;
     scoreLimits = limits;
+    savedGrades = grades;
     stalePeriod = false;
     let previous;
     try { previous = localStorage.getItem('module:'+current.id); } catch { /* Private browsing */ }
     const target = selected || (period.status === '已完成' ? '成绩' : previous);
     module = mods.includes(target) ? target : '反馈速度';
-    workspace();
+    workspace({justOpened:true});
   } catch (error) {
     showHome();
     toast(error.message);
@@ -207,7 +208,7 @@ function navigate(name) {
   window.scrollTo(0, 0);
 }
 
-function workspace() {
+function workspace({justOpened = false} = {}) {
   const modules = mods;
   history.replaceState(null, '', '#'+current.id+'/'+encodeURIComponent(module));
   try { localStorage.setItem('module:'+current.id, module); } catch { /* The URL still preserves this module. */ }
@@ -220,15 +221,37 @@ function workspace() {
     </aside><div class="period-page"><div class="period-heading"><div><small>考核周期 · v${current.version || 1}</small><h1>${esc(current.name)}</h1></div>
     <div class="period-dates">${esc(current.start)} 至 ${esc(current.end)} <span>${current.status === '已完成' ? '已定稿 · 只读' : '进行中'}</span></div></div>
     ${current.unassigned ? `<p role="alert" class="duplicate-note">这个旧版本有 ${current.unassigned} 条样本无法匹配客服，不能定稿或导出成绩。请核对名单后另建版本。</p>` : ''}
-    <section id="content" aria-label="${esc(module)}">${content()}</section></div></main>`;
+    <section id="content" aria-label="${esc(module)}"></section></div></main>`;
+  renderContent(justOpened);
 }
 
-function content() {
-  if (module === '成绩') return gradesView();
-  if (module === '反馈速度') return importedSpeed(sourceData());
-  if (reviewColumns.includes(module)) return importedQueue(sourceData());
-  if (module === '导出报告') return importedReports();
-  return manualView();
+async function renderContent(justOpened = false) {
+  const panel = $('#content');
+  if (reviewColumns.includes(module)) {
+    panel.innerHTML = importedQueue(sourceData());
+    return;
+  }
+  if (!['成绩', '反馈速度', '导出报告'].includes(module)) {
+    panel.innerHTML = manualView();
+    return;
+  }
+
+  // Opening a period already supplied a consistent result. Later visits
+  // check its revision, fetching fresh grades only after a saved change.
+  if (!justOpened && current.status !== '已完成') {
+    panel.textContent = '正在加载成绩…';
+    try {
+      if (!await syncResults(panel)) return;
+    } catch (error) {
+      if (!panel.isConnected) return;
+      panel.innerHTML = `<p role="alert">${esc(error.message)}</p>` +
+        (stalePeriod ? '' : '<button id="grade-retry" onclick="renderContent()">重试</button>');
+      return;
+    }
+  }
+  if (module === '成绩') panel.innerHTML = gradesView();
+  else if (module === '反馈速度') panel.innerHTML = importedSpeed(sourceData());
+  else panel.innerHTML = importedReports();
 }
 
 function manualKey(name) {
@@ -297,7 +320,7 @@ function importedReports() {
     checked += queue.filter((_,i) => saved[i]?.status).length;
   }
   return `<div class="panel report-choices"><h2>导出报告</h2>
-    <div class="row"><div><h3>成绩报告</h3><small>${gradeStatus(periodGrades())} · 含分项成绩与补录原因</small></div>
+    <div class="row"><div><h3>成绩报告</h3><small>${gradeStatus(savedGrades)} · 含分项成绩与补录原因</small></div>
       <button class="primary" onclick="exportGrades()" ${current.unassigned ? 'disabled' : ''}>导出成绩报告</button></div>
     <div class="row"><div><h3>检查明细</h3><small>已确认 ${checked} / ${total} 条 · 仅导出已确认的判定与备注</small></div>
       <button onclick="exportDetails()" ${checked ? '' : 'disabled'}>导出检查明细</button></div>

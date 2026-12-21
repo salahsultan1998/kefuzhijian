@@ -9,6 +9,8 @@ let dirtyForm = null;
 let stalePeriod = false;
 let confirmingReview = false;
 let scoreLimits;
+let savedGrades;
+let ReviewPage;
 
 async function api(path, body) {
   const options = {cache:'no-store'};
@@ -76,17 +78,27 @@ const demoStorage = {
   }
 };
 
+async function postEdits(period, key, changes) {
+  const response = await api('/api/periods/'+period.id+'/edits', {
+    key, changes, revision:period.revision || 0
+  });
+  savedGrades = null;
+  period.revision = response.revision;
+  stalePeriod ||= response.stale;
+}
+
+async function flushDrafts() {
+  await drainWrites();
+  if (writes.length || saveError) throw Error('请先处理未保存的草稿');
+}
+
 function drainWrites() {
   if (writing || saveError || !writes.length) return writing;
   showSync();
   writing = (async () => {
     while (writes.length) {
       const {period, key, changes} = writes[0];
-      const response = await api('/api/periods/'+period.id+'/edits', {
-        key, changes, revision:period.revision || 0
-      });
-      period.revision = response.revision;
-      stalePeriod ||= response.stale;
+      await postEdits(period, key, changes);
       writes.shift();
     }
   })().catch(error => {
@@ -137,7 +149,8 @@ async function retrySaves() {
   }
   if (saveError && saveError.status !== 409) {
     saveError = null;
-    drainWrites();
+    await drainWrites();
+    if (!saveError && $('#grade-retry')) renderContent();
     return;
   }
   if ((writes.length || dirtyForm) && !confirm('重新载入会放弃此窗口尚未保存的修改。确认使用服务器记录？')) return;
@@ -146,29 +159,39 @@ async function retrySaves() {
   location.reload();
 }
 
-async function flushEdits() {
+// The panel is replaced on navigation. Ignore a reply to the previous view,
+// including an export or finalization check that started on that view.
+async function syncResults(panel) {
   const period = current;
   await drainWrites();
-  if (saveError || writes.length || dirtyForm) {
-    showSync();
-    toast('请先处理未保存的修改');
-    return false;
-  }
-  try {
-    const latest = await api('/api/periods/'+period.id+'/revision');
-    if (period !== current || writes.length || dirtyForm) return false;
-    stalePeriod ||= latest.status !== period.status || latest.revision !== (period.revision || 0)
-      || (latest.limits && JSON.stringify(latest.limits) !== JSON.stringify(scoreLimits));
-  } catch (error) {
-    toast(error.message);
-    return false;
-  }
+  if (!panel.isConnected || period !== current || confirmingReview) return false;
+  if (saveError || writes.length || dirtyForm) throw Error('请先处理未保存的修改');
+  const revision = period.revision || 0;
+  const path = savedGrades ? '/revision' : '/grades';
+  const latest = await api('/api/periods/'+period.id+path);
+  if (!panel.isConnected || current !== period || confirmingReview || writes.length || dirtyForm
+      || revision !== (period.revision || 0)) return false;
+  stalePeriod ||= latest.status !== period.status || latest.revision !== revision
+    || (latest.limits && JSON.stringify(latest.limits) !== JSON.stringify(scoreLimits));
   if (stalePeriod) {
     showSync();
-    toast('周期或评分配置有更新，请重新载入后再操作');
+    throw Error('周期或评分配置有更新，请重新载入后再操作');
+  }
+  if (latest.grades) savedGrades = latest.grades;
+  return true;
+}
+
+async function flushEdits() {
+  const panel = $('#content');
+  try {
+    return await syncResults(panel);
+  } catch (error) {
+    if (panel.isConnected) {
+      if (stalePeriod) panel.textContent = error.message;
+      else toast(error.message);
+    }
     return false;
   }
-  return true;
 }
 
 window.addEventListener('beforeunload', event => {
@@ -190,6 +213,7 @@ async function logout() {
 async function loadWorkspace() {
   const state = await api('/api/state');
   cache.set('demo-periods', state['demo-periods'] ?? '[]');
+  ({ReviewPage} = await import('/static/review-page.mjs'));
   for (const file of ['app.js','grades.js','imported.js']) {
     await new Promise((resolve,reject) => {
       const script = document.createElement('script');

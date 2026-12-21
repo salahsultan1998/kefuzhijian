@@ -8,11 +8,11 @@ from uuid import uuid4
 
 from flask import jsonify, request, session
 
-from grading import REVIEWS, build_grades, parse_score, unassigned_count, validate_limits
+from grading import MANUAL_FIELDS, REVIEWS, build_grades, parse_score, unassigned_count, validate_limits
 from import_records import import_records
+from period_records import MissingSource, PeriodRecords, edit_target
 
 
-MANUAL = ('竞品报告', '游戏体验', '建议', '临时任务')
 LIMITS = Path(__file__).parent / 'static' / 'scoring.json'
 
 
@@ -25,56 +25,6 @@ def get_limits():
         return validate_limits(json.loads(LIMITS.read_text(encoding='utf-8')))
     except (OSError, ValueError) as error:
         raise ValueError(f'scoring.json 配置错误：{error}') from error
-
-
-def read_value(conn, key, default=None):
-    row = conn.execute('SELECT value FROM state WHERE user_id=? AND key=?',
-                       (session['user_id'], key)).fetchone()
-    return row[0] if row else default
-
-
-def put_value(conn, key, value):
-    conn.execute('INSERT OR REPLACE INTO state(user_id,key,value) VALUES (?,?,?)',
-                 (session['user_id'], key, json.dumps(value, ensure_ascii=False)))
-
-
-def overview(conn):
-    periods = json.loads(read_value(conn, 'demo-periods', '[]'))
-    # Old lists were stored newest first, including archived versions.
-    versions = {}
-    for period in reversed(periods):
-        if not period.get('imported'):
-            continue
-        dates = period['start'], period['end']
-        version = period.setdefault('version', versions.get(dates, 0) + 1)
-        versions[dates] = max(version, versions.get(dates, 0))
-    return periods
-
-
-def imported_periods(periods):
-    return [p for p in periods if p.get('imported')]
-
-
-def find_period(periods, period_id):
-    return next((p for p in periods if p.get('imported') and p.get('id') == period_id), None)
-
-
-def editable_keys(period_id):
-    return [f'decisions:{period_id}:{name}' for name in REVIEWS] + [
-        f'scores-{period_id}{name}' for name in MANUAL] + ['overrides:' + period_id]
-
-
-def period_state(conn, period):
-    state = {}
-    for key in editable_keys(period['id']):
-        value = read_value(conn, key)
-        # Old imports predate UUID-scoped manual scores. Never inherit these on a new version.
-        if value is None and key.startswith('scores-') and not period.get('isolatedRecords'):
-            legacy = key.replace('scores-' + period['id'], 'scores-' + period['name'], 1)
-            value = read_value(conn, legacy)
-        if value is not None:
-            state[key] = value
-    return state
 
 
 def related(periods, start, end, digest):
@@ -107,7 +57,8 @@ def preview_import(conn):
         return jsonify(preview=preview)
     key = str(uuid4())
     result['digest'] = digest.hexdigest()
-    matches = related(overview(conn), result['start'], result['end'], result['digest'])
+    records = PeriodRecords(conn, session['user_id'])
+    matches = related(records.periods, result['start'], result['end'], result['digest'])
     result['prior'] = [p['id'] for p in matches]
     with conn:
         conn.execute('DELETE FROM pending_import WHERE expires <= ?', (time.time(),))
@@ -122,8 +73,8 @@ def commit_import(conn, body):
         return jsonify(error='请先核对两份文件'), 400
     with conn:
         conn.execute('BEGIN IMMEDIATE')
-        periods = overview(conn)
-        if find_period(periods, key):
+        records = PeriodRecords(conn, session['user_id'])
+        if records.find(key):
             return jsonify(id=key)
         row = conn.execute('SELECT value FROM pending_import WHERE user_id=? AND token=? AND expires>?',
                            (session['user_id'], key, time.time())).fetchone()
@@ -132,7 +83,7 @@ def commit_import(conn, body):
         data = json.loads(row[0])
         start, end = data['start'], data['end']
         digest = data.pop('digest')
-        matches = related(periods, start, end, digest)
+        matches = related(records.periods, start, end, digest)
         if [p['id'] for p in matches] != data.pop('prior'):
             return jsonify(error='其他窗口已创建同周期版本，请重新核对'), 409
         if matches and body.get('newVersion') is not True:
@@ -143,14 +94,18 @@ def commit_import(conn, body):
                       agents=list(data['names'].items()), version=version, created=timestamp(),
                       sampleCounts={name: len(queue) for name, queue in data['queues'].items()},
                       digest=digest, files=[s['filename'] for s in data['preview']['sources'].values()])
-        periods.insert(0, period)
-        put_value(conn, 'demo-periods', periods)
-        put_value(conn, 'import:'+key, data)
+        records.periods.insert(0, period)
+        records.save_index()
+        records.save_source(period, data)
         conn.execute('DELETE FROM pending_import WHERE user_id=? AND token=?', (session['user_id'], key))
     return jsonify(id=key)
 
 
 def install_period_routes(app, db):
+    @app.errorhandler(MissingSource)
+    def missing_source(error):
+        return jsonify(error=str(error)), 409
+
     @app.post('/api/import')
     def import_period():
         if request.is_json:
@@ -161,27 +116,33 @@ def install_period_routes(app, db):
         return preview_import(db())
 
     @app.get('/api/periods/<period_id>')
-    def open_period(period_id):
+    @app.get('/api/periods/<period_id>/grades', defaults={'grades_only': True})
+    def open_period(period_id, grades_only=False):
         with db() as conn:
             conn.execute('BEGIN')
-            period = find_period(overview(conn), period_id)
+            records = PeriodRecords(conn, session['user_id'])
+            period = records.find(period_id)
             if not period or period.get('deleted'):
                 return jsonify(error='周期不存在或已移入归档'), 404
-            state = period_state(conn, period)
-            state['import:'+period_id] = read_value(conn, 'import:'+period_id)
-            if not state['import:'+period_id]:
-                return jsonify(error='缺少原始周期数据'), 409
-        data = json.loads(state['import:'+period_id])
+            snapshot = records.snapshot(period)
+        data = snapshot.source
         period['unassigned'] = unassigned_count(period, data)
         try:
-            limits = data['final']['limits'] if data.get('final') else get_limits()
+            if data.get('final'):
+                limits, grades = data['final']['limits'], data['final']['grades']
+            else:
+                limits = get_limits()
+                grades = build_grades(period, data, snapshot.grade_inputs(), limits, preview=True)
         except ValueError as error:
             return jsonify(error=str(error)), 400
-        return jsonify(period=period, state=state, limits=limits)
+        if grades_only:
+            return jsonify(grades=grades, limits=limits, status=period['status'],
+                           revision=period.get('revision', 0))
+        return jsonify(period=period, state=snapshot.state, limits=limits, grades=grades)
 
     @app.get('/api/periods/<period_id>/revision')
     def check_revision(period_id):
-        period = find_period(overview(db()), period_id)
+        period = PeriodRecords(db(), session['user_id']).find(period_id)
         if not period or period.get('deleted'):
             return jsonify(error='周期不存在或已移入归档'), 404
         try:
@@ -197,43 +158,42 @@ def install_period_routes(app, db):
             return jsonify(error='请指定归档或恢复'), 400
         with db() as conn:
             conn.execute('BEGIN IMMEDIATE')
-            periods = overview(conn)
-            period = find_period(periods, period_id)
+            records = PeriodRecords(conn, session['user_id'])
+            period = records.find(period_id)
             if not period:
                 return jsonify(error='周期不存在'), 404
             period['deleted'] = body['archived']
-            put_value(conn, 'demo-periods', periods)
-        return jsonify(periods=imported_periods(periods))
+            records.save_index()
+        return jsonify(periods=records.imported())
 
     @app.post('/api/periods/<period_id>/edits')
     def edit_period(period_id):
         body = request.get_json(silent=True)
-        if not isinstance(body, dict) or body.get('key') not in editable_keys(period_id):
+        target = edit_target(period_id, body.get('key')) if isinstance(body, dict) else None
+        if not target:
             return jsonify(error='无效的考核模块'), 400
-        key = body['key']
         changes = body.get('changes')
         if not isinstance(changes, dict) or not changes:
             return jsonify(error='缺少要保存的条目'), 400
         with db() as conn:
             conn.execute('BEGIN IMMEDIATE')
-            periods = overview(conn)
-            period = find_period(periods, period_id)
+            records = PeriodRecords(conn, session['user_id'])
+            period = records.find(period_id)
             if not period or period.get('deleted') or period['status'] != '进行中':
                 return jsonify(error='该周期已归档或定稿，请刷新查看'), 409
-            state = period_state(conn, period)
-            saved = json.loads(state.get(key, '{}'))
+            saved = records.read_edit(period, target)
             revision = period.get('revision', 0)
             limits = None
-            if key.startswith('decisions:'):
+            if target.kind == 'review':
                 if 'sampleCounts' not in period:
-                    data = json.loads(read_value(conn, 'import:'+period_id))
+                    data = records.snapshot(period).source
                     period['sampleCounts'] = {name: len(q) for name, q in data['queues'].items()}
             else:
                 try:
                     limits = get_limits()
-                    if key.startswith('overrides:'):
-                        data = json.loads(read_value(conn, 'import:'+period_id))
-                        grades = build_grades(period, data, state, limits)
+                    if target.kind == 'override':
+                        snapshot = records.snapshot(period)
+                        grades = build_grades(period, snapshot.source, snapshot.grade_inputs(), limits)
                         eligible = {row['id'] + ':' + col for row in grades['rows']
                                     for col, cell in zip(grades['columns'], row['cells']) if cell.get('eligible')}
                         if not changes.keys() <= eligible:
@@ -245,23 +205,21 @@ def install_period_routes(app, db):
                 if not isinstance(change, dict) or not {'before', 'after'} <= change.keys():
                     return jsonify(error='缺少修改前后的值'), 400
                 previous, updated = change['before'], change['after']
-                if not valid_edit(key, field, updated, period, limits):
+                if not valid_edit(target, field, updated, period, limits):
                     return jsonify(error='请检查评分、判定或补录原因'), 400
                 if saved.get(field) == updated:
                     continue
                 if saved.get(field) != previous:
-                    label = f'第 {int(field)+1} 条' if key.startswith('decisions:') else '同一项'
+                    label = f'第 {int(field)+1} 条' if target.kind == 'review' else '同一项'
                     return jsonify(error=f'其他窗口已修改{label}，请核对后继续保存',
                                    field=field, saved=saved.get(field)), 409
-                if key.startswith('decisions:') and 'draft' in updated:
+                if target.kind == 'review' and 'draft' in updated:
                     if confirmed_part(updated) != confirmed_part(previous or {}):
                         return jsonify(error='草稿必须保留上次确认的判定和备注'), 400
                 changed = True
                 saved[field] = updated
             if changed:
-                put_value(conn, key, saved)
-                period['revision'] = revision + 1
-                put_value(conn, 'demo-periods', periods)
+                records.save_edit(period, target, saved)
         return jsonify(revision=period.get('revision', 0), stale=body.get('revision') != revision)
 
     @app.post('/api/periods/<period_id>/finalize')
@@ -271,21 +229,21 @@ def install_period_routes(app, db):
             return jsonify(error='请刷新后再定稿'), 400
         with db() as conn:
             conn.execute('BEGIN IMMEDIATE')
-            periods = overview(conn)
-            period = find_period(periods, period_id)
+            records = PeriodRecords(conn, session['user_id'])
+            period = records.find(period_id)
             if not period or period.get('deleted'):
                 return jsonify(error='未找到可定稿的周期'), 404
             if period['status'] == '已完成':
                 return jsonify(period=period)
             if period.get('revision', 0) != body.get('revision'):
                 return jsonify(error='其他窗口已更新成绩，请刷新复核后再定稿'), 409
-            data = json.loads(read_value(conn, 'import:'+period_id))
-            state = period_state(conn, period)
+            snapshot = records.snapshot(period)
+            data = snapshot.source
             try:
                 limits = get_limits()
                 if limits != body.get('limits'):
                     return jsonify(error='评分配置已变更，请刷新复核后再定稿'), 409
-                grades = build_grades(period, data, state, limits)
+                grades = build_grades(period, data, snapshot.grade_inputs(), limits)
             except (ValueError, OSError) as error:
                 return jsonify(error=str(error)), 400
             if not grades['complete']:
@@ -293,8 +251,8 @@ def install_period_routes(app, db):
             at = timestamp()
             data['final'] = dict(at=at, limits=limits, grades=grades)
             period.update(status='已完成', finalizedAt=at)
-            put_value(conn, 'import:'+period_id, data)
-            put_value(conn, 'demo-periods', periods)
+            records.save_source(period, data)
+            records.save_index()
         return jsonify(period=period)
 
 
@@ -317,16 +275,16 @@ def valid_decision(record, allowed):
             and draft.get('status') in allowed and isinstance(draft.get('comment', ''), str))
 
 
-def valid_edit(key, field, updated, period, limits):
-    if key.startswith('decisions:'):
-        allowed = ('合格', '不合格', '无法判断') if key.endswith(':反馈质量') else ('正常', '错误', '无法判断')
-        count = period['sampleCounts'].get(key.rsplit(':', 1)[1], 0)
+def valid_edit(target, field, updated, period, limits):
+    if target.kind == 'review':
+        allowed = ('合格', '不合格', '无法判断') if target.module == '反馈质量' else ('正常', '错误', '无法判断')
+        count = period['sampleCounts'].get(target.module, 0)
         return (field.isdecimal() and len(field) <= len(str(count)) and str(int(field)) == field
                 and int(field) < count and valid_decision(updated, allowed))
-    if field == 'note' and key.startswith('scores-'):
+    if field == 'note' and target.kind == 'manual':
         return isinstance(updated, str)
     people = {person[0] for person in period['agents']}
-    if key.startswith('overrides:'):
+    if target.kind == 'override':
         owner, _, column = field.rpartition(':')
         if (owner not in people or column not in ('反馈速度', *REVIEWS) or
                 not isinstance(updated, dict) or not isinstance(updated.get('reason'), str)
@@ -335,15 +293,10 @@ def valid_edit(key, field, updated, period, limits):
         value = updated.get('score')
     else:
         owner, _, suffix = field.rpartition('-')
-        module = key[len('scores-' + period['id']):]
-        if owner not in people or suffix not in ('score', 'quality'):
-            return False
-        if suffix == 'quality' and module != '竞品报告':
+        column = MANUAL_FIELDS.get((target.module, suffix))
+        if owner not in people or column is None:
             return False
         if updated == '':
             return True
-        column = module
-        if module == '竞品报告':
-            column = '竞品质量' if suffix == 'quality' else '竞品完成度'
         value = updated
     return parse_score(value, limits[column]) is not None

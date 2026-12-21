@@ -26,6 +26,7 @@
     </header>
     <div id="app"></div>
 
+    <script id="grade-columns" type="application/json">{{ dict(reviews=reviews, manual=manual)|tojson }}</script>
     <script src="{{ url_for('static',filename='bootstrap.js') }}"></script>
   </body>
 </html>
