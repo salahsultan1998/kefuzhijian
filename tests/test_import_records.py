@@ -7,7 +7,7 @@ from unittest.mock import patch
 from openpyxl import Workbook
 from werkzeug.datastructures import FileStorage
 
-from import_records import dictionaries, import_records
+from workbench.import_records import dictionaries, import_records
 
 
 def feedback_row(received='2026-11-01 00:00:00', handled='2026-11-01 01:00:00',
@@ -43,7 +43,7 @@ class ImportChecks(TestCase):
         stream.seek(0)
         rules = {'timeout_minutes': 360, 'sample_percent': {'反馈质量': 100, '内容审核': 100, '封禁处理': 100}}
         owners = {'feedback_id': {'13': 'one'}, 'audit_id': {'6': 'one'}}
-        with patch('import_records.load_rules', return_value=(rules, owners, {'one': '客服'})):
+        with patch('workbench.import_records.load_rules', return_value=(rules, owners, {'one': '客服'})):
             return import_records(FileStorage(BytesIO(csv_data.getvalue().encode()), filename=filename),
                                   FileStorage(stream, filename='audit.xlsx'))
 

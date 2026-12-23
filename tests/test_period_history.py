@@ -84,7 +84,7 @@ class PeriodHistoryTests(unittest.TestCase):
     def test_new_version_does_not_inherit_same_month_scores(self):
         data = dict(start=self.period['start'], end=self.period['end'], names={'a': '测试客服'},
                     queues={}, stats={}, preview={'errors': [], 'sources': {}})
-        with patch('periods.import_records', return_value=data):
+        with patch('workbench.periods.import_records', return_value=data):
             preview = self.client.post('/api/import', data={
                 'feedback_file': (BytesIO(b'csv'), 'f.csv'),
                 'audit_file': (BytesIO(b'xlsx'), 'a.xlsx'),

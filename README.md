@@ -27,7 +27,7 @@ python app.py
 
 ## 月度考核
 
-1. 在 [assessment.json](assessment.json) 维护「名字」「反馈后台的ID」「审核内容的ID」。某个 ID 留空时，该来源不会匹配这位客服。可调整 `timeout_minutes` 和三个模块的 `sample_percent`。
+1. 在 [config/assessment.json](config/assessment.json) 维护「名字」「反馈后台的ID」「审核内容的ID」。某个 ID 留空时，该来源不会匹配这位客服。可调整 `timeout_minutes` 和三个模块的 `sample_percent`。
 2. 创建周期，上传已处理反馈 CSV 与审核明细 Excel。CSV 文件名以 `YYYYMMDD_YYYYMMDD` 开头时，使用该日期范围。否则取有效反馈时间的最早和最晚日期。按反馈提交日和审核处理日筛选，起止日均包含。名单未命中、日期无效或越界的记录不参与考核。任一来源没有可用记录时，先核对文件和名单。
 3. 核对来源、排除数、抽样池和抽检量。核对结果 30 分钟内有效。确认创建会保留本次样本。重复导入须明确另建版本，原有判定、分数及归档不受影响。每人每模块独立随机抽取，向上取整且不重复。反馈质量先排除回复为 repeat、ignore 及两者带方括号的记录，忽略大小写。
 4. 左侧进入各模块。超时数字可打开明细。反馈质量、内容审核与封禁处理采用下方的整页确认流程，审核时隐藏客服姓名。手动分数可主动保存，切换模块或返回列表时也会保存。
@@ -44,7 +44,7 @@ python app.py
 
 ## 评分配置
 
-[static/scoring.json](static/scoring.json) 控制各项满分，使用非负数，最多两位小数。进行中的周期重新打开时读取当前满分。定稿会冻结当时的满分、结果和时间。名单、抽样和超时阈值在导入时固定，修改配置不会重新抽取历史样本。
+[config/scoring.json](config/scoring.json) 控制各项满分，使用非负数，最多两位小数。进行中的周期重新打开时读取当前满分。定稿会冻结当时的满分、结果和时间。名单、抽样和超时阈值在导入时固定，修改配置不会重新抽取历史样本。
 
 | 项目 | 默认满分 | 计算方式 |
 |---|---:|---|
@@ -62,15 +62,17 @@ python app.py
 
 ## 代码与回归测试
 
-- [审核页](static/review-page.mjs) 管理三个队列的分页、筛选、草稿和整页确认。[审核界面](static/imported.js) 负责显示样本与处理输入。
-- [计分规则](grading.py) 统一计算反馈速度、成绩预览和定稿结果。浏览器在保存修改后按需读取最新成绩，导出前核对周期版本与评分配置。
-- [周期记录](period_records.py) 按账号和版本读取数据。早期周期只有在缺少按 ID 保存的记录时才使用同名旧分数。新建版本独立计分。
+正式页面使用 `templates/`、`static/js/` 和 `static/css/`。界面预览和旧版演示资源放在 `static/previews/`。
+
+- [审核页](static/js/review-page.mjs) 管理三个队列的分页、筛选、草稿和整页确认。[审核界面](static/js/imported.js) 负责显示样本与处理输入。
+- [计分规则](workbench/grading.py) 统一计算反馈速度、成绩预览和定稿结果。浏览器在保存修改后按需读取最新成绩，导出前核对周期版本与评分配置。
+- [周期记录](workbench/period_records.py) 按账号和版本读取数据。早期周期只有在缺少按 ID 保存的记录时才使用同名旧分数。新建版本独立计分。
 
 在项目目录运行以下命令。Python 测试使用临时数据库，审核页测试使用 Node.js 内置测试工具，无需安装 npm 依赖。
 
 ```sh
 python -m unittest -v
-node --test test_review_page.mjs
+node --test tests/test_review_page.mjs
 ```
 
-相关说明见[考核术语](GLOSSARY.md)和[平台检查清单](平台检查清单.md)。
+相关说明见[考核术语](docs/GLOSSARY.md)和[平台检查清单](docs/平台检查清单.md)。

@@ -213,11 +213,11 @@ async function logout() {
 async function loadWorkspace() {
   const state = await api('/api/state');
   cache.set('demo-periods', state['demo-periods'] ?? '[]');
-  ({ReviewPage} = await import('/static/review-page.mjs'));
+  ({ReviewPage} = await import('./review-page.mjs'));
   for (const file of ['app.js','grades.js','imported.js']) {
     await new Promise((resolve,reject) => {
       const script = document.createElement('script');
-      script.src = '/static/' + file;
+      script.src = '/static/js/' + file;
       script.onload = resolve;
       script.onerror = reject;
       document.body.append(script);

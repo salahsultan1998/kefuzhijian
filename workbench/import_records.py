@@ -11,7 +11,7 @@ from pathlib import Path
 import openpyxl
 import xlrd
 
-from assessment_config import load_rules
+from .assessment_config import load_rules
 
 
 def dictionaries(rows, required, source):

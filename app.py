@@ -11,9 +11,9 @@ from datetime import timedelta
 from flask import Flask, g, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from grading import MANUAL, REVIEWS
-from period_records import PeriodRecords, reserved_key
-from periods import install_period_routes
+from workbench.grading import MANUAL, REVIEWS
+from workbench.period_records import PeriodRecords, reserved_key
+from workbench.periods import install_period_routes
 
 
 def create_app(config=None):

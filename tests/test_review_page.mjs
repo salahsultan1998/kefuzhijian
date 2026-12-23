@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ReviewPage } from './static/review-page.mjs';
+import { ReviewPage } from '../static/js/review-page.mjs';
 
 function page(options = {}) {
   return new ReviewPage({

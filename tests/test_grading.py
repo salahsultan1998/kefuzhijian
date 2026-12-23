@@ -1,6 +1,6 @@
 import unittest
 
-from grading import GradeInputs, build_grades
+from workbench.grading import GradeInputs, build_grades
 
 
 class GradingTests(unittest.TestCase):

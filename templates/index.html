@@ -7,10 +7,10 @@
     <title>客服绩效 · 月度考核工作台</title>
     <link
       rel="stylesheet"
-      href="{{ url_for('static',filename='style.css') }}"
+      href="{{ url_for('static',filename='css/style.css') }}"
     />
-    <link rel="stylesheet" href="{{ url_for('static', filename='grades.css') }}" />
-    <link rel="stylesheet" href="{{ url_for('static', filename='periods.css') }}" />
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/grades.css') }}" />
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/periods.css') }}" />
   </head>
   <body>
     <header>
@@ -27,6 +27,6 @@
     <div id="app"></div>
 
     <script id="grade-columns" type="application/json">{{ dict(reviews=reviews, manual=manual)|tojson }}</script>
-    <script src="{{ url_for('static',filename='bootstrap.js') }}"></script>
+    <script src="{{ url_for('static',filename='js/bootstrap.js') }}"></script>
   </body>
 </html>

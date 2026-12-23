@@ -8,12 +8,12 @@ from uuid import uuid4
 
 from flask import jsonify, request, session
 
-from grading import MANUAL_FIELDS, REVIEWS, build_grades, parse_score, unassigned_count, validate_limits
-from import_records import import_records
-from period_records import MissingSource, PeriodRecords, edit_target
+from .grading import MANUAL_FIELDS, REVIEWS, build_grades, parse_score, unassigned_count, validate_limits
+from .import_records import import_records
+from .period_records import MissingSource, PeriodRecords, edit_target
 
 
-LIMITS = Path(__file__).parent / 'static' / 'scoring.json'
+LIMITS = Path(__file__).resolve().parents[1] / 'config' / 'scoring.json'
 
 
 def timestamp():
@@ -24,7 +24,7 @@ def get_limits():
     try:
         return validate_limits(json.loads(LIMITS.read_text(encoding='utf-8')))
     except (OSError, ValueError) as error:
-        raise ValueError(f'scoring.json 配置错误：{error}') from error
+        raise ValueError(f'config/scoring.json 配置错误：{error}') from error
 
 
 def related(periods, start, end, digest):

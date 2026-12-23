@@ -22,7 +22,7 @@ class PeriodRoutes(unittest.TestCase):
             '反馈速度': 10, '反馈质量': 30, '内容审核': 15, '封禁处理': 15,
             '竞品完成度': 5, '竞品质量': 10, '游戏体验': 10, '建议': 5, '临时任务': 5,
         }
-        limits = patch('periods.get_limits', return_value=self.limits)
+        limits = patch('workbench.periods.get_limits', return_value=self.limits)
         limits.start()
         self.addCleanup(limits.stop)
 
@@ -47,7 +47,7 @@ class PeriodRoutes(unittest.TestCase):
                 'sources': {'feedback': {'filename': 'f.csv'}, 'audit': {'filename': 'a.xlsx'}},
             },
         }
-        with patch('periods.import_records', return_value=data):
+        with patch('workbench.periods.import_records', return_value=data):
             response = self.client.post('/api/import', data={
                 'feedback_file': (BytesIO(b'csv'), 'f.csv'),
                 'audit_file': (BytesIO(b'xlsx'), 'a.xlsx'),
@@ -340,7 +340,7 @@ class PeriodRoutes(unittest.TestCase):
             self.assertEqual(self.client.delete('/api/state/' + field).status_code, 409)
         self.assertEqual(json.loads(self.details(key)['state']['import:' + key])['final'], saved)
         self.assertEqual(saved['limits']['反馈速度'], 10)
-        with patch('periods.get_limits', side_effect=ValueError('无效配置')):
+        with patch('workbench.periods.get_limits', side_effect=ValueError('无效配置')):
             self.assertEqual(self.details(key)['limits'], saved['limits'])
             self.assertEqual(self.grade_snapshot(key), preview)
             info = self.client.get('/api/periods/' + key + '/revision').json

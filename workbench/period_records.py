@@ -6,7 +6,7 @@ grading receives only the resolved values for this version.
 import json
 from dataclasses import dataclass
 
-from grading import GradeInputs, MANUAL_FIELDS, REVIEWS
+from .grading import GradeInputs, MANUAL_FIELDS, REVIEWS
 
 
 INDEX = 'demo-periods'

@@ -3,7 +3,7 @@ import json
 import math
 from pathlib import Path
 
-CONFIG = Path(__file__).with_name('assessment.json')
+CONFIG = Path(__file__).resolve().parents[1] / 'config' / 'assessment.json'
 
 
 def load_rules():
@@ -42,4 +42,4 @@ def load_rules():
                 owners[field][source_id] = key
         return rules, owners, names
     except (KeyError, TypeError, OSError, ValueError) as exc:
-        raise ValueError(f'assessment.json 配置错误：{exc}') from exc
+        raise ValueError(f'config/assessment.json 配置错误：{exc}') from exc
