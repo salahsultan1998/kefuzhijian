@@ -17,7 +17,7 @@ export class ReviewPage {
     this.quality = name === '反馈质量';
     this.good = this.quality ? '合格' : '正常';
     this.bad = this.quality ? '不合格' : '错误';
-    this.filters = ['全部', '待检查', this.good, this.bad, '无法判断'];
+    this.filters = ['全部', '待检查', this.good, this.bad];
     this.position = position;
     if (!ReviewPage.sizes.includes(position.size)) {
       // Positions saved before page sizes were selectable used 20 rows.
@@ -26,14 +26,14 @@ export class ReviewPage {
       position.top = 0;
     }
     const top = position.top;
-    this.move(position.page, position.filter);
+    this.move(position.page, position.filter, position.anchor);
     position.top = top || 0;
   }
 
   row(index) {
     const entry = this.entries[index];
     const value = entry?.draft || entry;
-    const mark = value?.status === this.bad ? 'bad' : value?.status === '无法判断' ? 'skip' : 'ok';
+    const mark = value?.status === this.bad ? 'bad' : value?.status === '无法判断' ? 'legacy' : 'ok';
     return {mark, comment:value?.comment || '', status:value?.status, confirmed:confirmed(entry)};
   }
 
@@ -53,13 +53,27 @@ export class ReviewPage {
     const pos = this.position;
     pos.filter = this.filters.includes(filter) ? filter : '全部';
     const indexes = this.#indexes();
+    this.filteredCount = indexes.length;
     this.pages = Math.max(1, Math.ceil(indexes.length / pos.size));
+    const offset = target == null ? -1 : indexes.indexOf(target);
+    if (offset >= 0) page = Math.floor(offset / pos.size);
+    pos.anchor = offset >= 0 ? target : undefined;
     pos.page = Number.isInteger(page) ? Math.max(0, Math.min(page, this.pages - 1)) : 0;
     pos.top = 0;
     this.start = pos.page * pos.size;
     this.visible = indexes.slice(this.start, this.start + pos.size);
-    this.cursor = target ?? (this.visible[0] ?? 0) - 1;
+    this.cursor = pos.anchor ?? (this.visible[0] ?? 0) - 1;
     return target;
+  }
+
+  // Page labels are one-based. Keep the ends reachable on long queues.
+  pageNumbers() {
+    if (this.pages <= 7) return Array.from({length:this.pages}, (_, i) => i + 1);
+    const current = this.position.page + 1;
+    if (current <= 4) return [1, 2, 3, 4, 5, null, this.pages];
+    if (current >= this.pages - 3)
+      return [1, null, ...Array.from({length:5}, (_, i) => this.pages - 4 + i)];
+    return [1, null, current - 1, current, current + 1, null, this.pages];
   }
 
   resize(size, anchor) {
@@ -83,6 +97,7 @@ export class ReviewPage {
 
   edit(index, patch) {
     if (this.readonly || this.saving || !this.visible.includes(index)) return;
+    if (patch.status !== undefined && ![this.good, this.bad].includes(patch.status)) return;
     const {draft, ...original} = this.entries[index] || {};
     const next = {status:this.good, ...(draft || original), ...patch};
     const same = next.status === (original.status || this.good) && (next.comment || '') === (original.comment || '');
@@ -100,7 +115,8 @@ export class ReviewPage {
       pending:pending.length,
       revise:pending.length > 0 && pending.every(index => this.entries[index]?.status),
       bad:marks.filter(mark => mark === 'bad').length,
-      skip:marks.filter(mark => mark === 'skip').length,
+      good:marks.filter(mark => mark === 'ok').length,
+      needsDecision:pending.find(index => this.row(index).mark === 'legacy'),
       next:this.position.page + 1 < this.pages
     };
   }
@@ -110,8 +126,9 @@ export class ReviewPage {
     const changes = {};
     for (const index of this.visible) {
       const before = this.entries[index] ?? null;
-      if (!confirmed(before))
-        changes[index] = {before, after:{status:this.good, ...(before?.draft || before)}};
+      if (confirmed(before)) continue;
+      if (this.row(index).mark === 'legacy') return {target:index, needsDecision:true};
+      changes[index] = {before, after:{status:this.good, ...(before?.draft || before)}};
     }
     const pos = this.position;
     if (!Object.keys(changes).length) {

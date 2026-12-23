@@ -1,3 +1,7 @@
 Flask>=3.1,<4
 openpyxl>=3.1,<4
 xlrd>=2,<3
+reportlab>=4.2,<5
+Pillow>=10
+arabic-reshaper>=3,<4
+python-bidi>=0.6,<1

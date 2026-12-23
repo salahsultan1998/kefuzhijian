@@ -19,8 +19,8 @@ for (const [name, good, bad] of [
     view.edit(0, {status: bad});
     view.edit(0, {comment: '复核'});
     view.edit(2, {status: '无法判断'});
-    const {done, drafts, bad: errors, skip, pending} = view.summary();
-    assert.deepEqual([done, drafts, errors, skip, pending], [1, 2, 2, 1, 9]);
+    const {done, drafts, bad: errors, good: correct, pending} = view.summary();
+    assert.deepEqual([done, drafts, errors, correct, pending], [1, 1, 2, 8, 9]);
     const calls = [];
     await view.confirm({
       flushDrafts: async () => calls.push('flush'),
@@ -30,7 +30,7 @@ for (const [name, good, bad] of [
         assert.deepEqual(changes[0].before, view.entries[0]);
         assert.deepEqual(changes[0].after, {status: bad, comment: '复核'});
         assert.deepEqual(changes[1].after, {status: good, comment: '旧备注'});
-        assert.equal(changes[2].after.status, '无法判断');
+        assert.equal(changes[2].after.status, good);
         assert.deepEqual(changes[4], {before: null, after: {status: good}});
         assert.equal(view.summary().done, 1);
       },
@@ -79,6 +79,40 @@ test('pending filter shrinks without skipping the next original indexes', async 
   assert.equal(view.position.filter, '待检查');
   assert.equal(view.visible[0], 12);
   assert.equal(view.summary().done, 12);
+});
+
+test('resuming finds the same sample after the pending list changes without confirming it', () => {
+  const entries = Object.fromEntries(Array.from({length: 10}, (_, i) => [i, {status: '合格'}]));
+  const position = {size: 10, page: 1, filter: '待检查', anchor: 17, last: 16};
+  const view = page({entries, position});
+  assert.equal(view.position.page, 0);
+  assert.equal(view.position.anchor, 17);
+  assert.equal(view.position.last, 16);
+  assert.ok(view.visible.includes(17));
+  assert.equal(view.summary().done, 10);
+  view.move(1);
+  assert.equal(view.position.anchor, undefined);
+  assert.equal(view.visible[0], 20);
+});
+
+test('numbered navigation keeps first, current and last pages without confirming rows', () => {
+  const view = page({total: 223});
+  assert.deepEqual(view.pageNumbers(), [1, 2, 3, 4, 5, null, 23]);
+  view.edit(0, {status:'不合格'});
+  view.move(14);
+  assert.deepEqual(view.pageNumbers(), [1, null, 14, 15, 16, null, 23]);
+  assert.equal(view.visible[0], 140);
+  view.move(22);
+  assert.deepEqual(view.pageNumbers(), [1, null, 19, 20, 21, 22, 23]);
+  assert.deepEqual(view.visible, [220, 221, 222]);
+  assert.equal(view.summary().done, 0);
+  assert.equal(view.summary().drafts, 1);
+  view.move(0, '不合格');
+  assert.equal(view.filteredCount, 1);
+  assert.deepEqual(view.pageNumbers(), [1]);
+  view.move(0, '合格');
+  assert.equal(view.filteredCount, 0);
+  assert.deepEqual(view.visible, []);
 });
 
 test('resize uses the filtered offset; return and pending jump use original indexes', () => {
@@ -151,4 +185,16 @@ test('export includes only confirmed decisions and leaves drafts intact', () => 
   };
   assert.deepEqual(ReviewPage.decisions(entries), {1: entries[1]});
   assert.equal(entries[0].draft.status, '不合格');
+});
+
+test('legacy exclusions stay excluded and an unfinished exclusion needs an explicit decision', async () => {
+  const view = page({entries:{0:{status:'无法判断'}, 1:{draft:{status:'无法判断', comment:'旧备注'}}}});
+  assert.ok(!view.filters.includes('无法判断'));
+  const result = await view.confirm({flushDrafts:assert.fail, savePage:assert.fail});
+  assert.equal(result.target, 1);
+  view.edit(1, {status:'不合格'});
+  await view.confirm({flushDrafts:async () => {}, savePage:async changes => {
+    assert.ok(!changes[0]);
+    assert.deepEqual(changes[1].after, {status:'不合格', comment:'旧备注'});
+  }});
 });

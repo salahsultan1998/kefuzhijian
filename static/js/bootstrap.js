@@ -12,8 +12,8 @@ let scoreLimits;
 let savedGrades;
 let ReviewPage;
 
-async function api(path, body) {
-  const options = {cache:'no-store'};
+async function api(path, body, keepalive = false) {
+  const options = {cache:'no-store', keepalive};
   if (body !== undefined) {
     const files = body instanceof FormData;
     options.method = 'POST';
@@ -24,6 +24,8 @@ async function api(path, body) {
   const response = await fetch(path, options);
   if (response.status === 413) throw Error('文件总大小超过 64 MB');
   if (response.status === 401 && !writes.length && !dirtyForm) location.replace('/login');
+  if (response.ok && ['application/pdf', 'application/zip'].includes(response.headers.get('Content-Type')))
+    return response.blob();
   const result = await response.json();
   if (!response.ok) {
     const error = Error(result.error || '请求失败，请重试');
@@ -43,7 +45,11 @@ function showSync() {
   else if (dirtyForm) syncLabel.textContent = '有未保存的修改';
   else if (writes.length) syncLabel.textContent = '正在保存…';
   else if (stalePeriod) syncLabel.textContent = '其他窗口或评分配置有更新';
-  else syncLabel.textContent = '已同步';
+  else if (document.getElementById('review-drafts') && current?.reviewSaved?.[module]) {
+    const time = new Date(current.reviewSaved[module]).toLocaleTimeString('zh-CN', {hour12:false});
+    const drafts = document.getElementById('review-drafts').textContent;
+    syncLabel.textContent = (drafts ? '草稿已保存' : '审核已保存') + ' · ' + time;
+  } else syncLabel.textContent = '已同步';
 }
 
 function markDraft(form) {
@@ -84,6 +90,10 @@ async function postEdits(period, key, changes) {
   });
   savedGrades = null;
   period.revision = response.revision;
+  if (response.savedAt) {
+    period.reviewSaved ??= {};
+    period.reviewSaved[key.split(':').pop()] = response.savedAt;
+  }
   stalePeriod ||= response.stale;
 }
 
@@ -126,8 +136,9 @@ async function retrySaves() {
     const values = JSON.parse(cache.get(key));
     const label = key.startsWith('decisions:') ? key.split(':').pop() + ' · 第 ' + (Number(field)+1) + ' 条'
       : key.startsWith('overrides:') ? field.split(':').pop() : key.slice(('scores-' + current.id).length);
-    const agent = current.agents.find(([id]) => field.startsWith(id+'-') || field.startsWith(id+':'));
-    const title = label + (agent ? ' · ' + agent[1] : field === 'note' ? ' · 备注' : '');
+    const split = field.lastIndexOf(key.startsWith('scores-') ? '-' : ':');
+    const agent = split > 0 && current.agents.find(([id]) => id === field.slice(0, split));
+    const title = label + (agent ? ' · ' + agent[1] : '') + (field === 'note' || field.endsWith('-note') ? ' · 备注' : '');
     if (!confirm(title+'\n已保存：'+describeEdit(saved)+'\n本窗口：'+describeEdit(values[field])+
         '\n\n使用已保存的结果并继续保存其他修改？取消可留在当前页面。')) return;
     // Drop only the conflicting field, including any later local edits to that field.
@@ -206,6 +217,7 @@ async function logout() {
   if (!leaveForm()) return;
   await drainWrites();
   if (writes.length) return showSync();
+  await flushPosition();
   await api('/logout', {});
   location.href = '/login';
 }

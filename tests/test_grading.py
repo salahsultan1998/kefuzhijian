@@ -1,6 +1,6 @@
 import unittest
 
-from workbench.grading import GradeInputs, build_grades
+from workbench.grading import GradeInputs, build_grades, validate_limits
 
 
 class GradingTests(unittest.TestCase):
@@ -11,7 +11,7 @@ class GradingTests(unittest.TestCase):
         }
         self.period = {'agents': [['a', '测试客服']]}
         self.data = {
-            'stats': {'a': {'valid': 100, 'late': 0}},
+            'stats': {'a': {'valid': 100, 'late': 0, 'mean': 35}},
             'queues': {name: [{'owner': 'a'}] for name in ('反馈质量', '内容审核', '封禁处理')},
         }
         self.inputs = GradeInputs(manual={
@@ -80,12 +80,33 @@ class GradingTests(unittest.TestCase):
         self.assertEqual(row['cells'][1], {'score': 30, 'note': '1/2 已查'})
         self.assertIsNone(row['total'])
 
+    def test_speed_uses_mean_and_configured_continuous_deduction(self):
+        rule = {'满分': 10, '满分时长': 40, '扣分间隔': 10, '每次扣分': 1, '最低分': 0}
+        self.assertEqual(validate_limits(self.limits)['反馈速度'], rule)
+        self.limits['反馈速度'] = rule
+        stats = self.data['stats']['a']
+        stats['late'] = 23
+        for mean, expected in [(0, 10), (29.5, 10), (40, 10), (40.1, 9.99), (45, 9.5),
+                               (50, 9), (140, 0), (360, 0)]:
+            stats['mean'] = mean
+            self.assertEqual(self.grades()['rows'][0]['cells'][0]['score'], expected)
+        rule.update(满分=12, 满分时长=30, 扣分间隔=8, 每次扣分=2, 最低分=3)
+        self.assertEqual(self.grades()['maximum'], 107)
+        self.assertEqual(self.grades()['rows'][0]['cells'][0]['score'], 3)
+        stats['mean'] = 30.1
+        self.assertEqual(self.grades()['rows'][0]['cells'][0]['score'], 11.98)
+        stats.update(mean=None, late=100)
+        self.assertTrue(self.grades()['rows'][0]['cells'][0]['eligible'])
+        for key, value in [('扣分间隔', 0), ('最低分', 13), ('每次扣分', -1), ('满分时长', None)]:
+            with self.assertRaises(ValueError):
+                validate_limits({**self.limits, '反馈速度': {**rule, key: value}})
+
     def test_manual_over_limit_prevents_finalization_and_config_changes_only_draft(self):
-        self.data['stats']['a'] = {'valid': 1462, 'late': 23}
+        self.data['stats']['a'] = {'valid': 1462, 'late': 23, 'mean': 41.6}
         final = self.grades()
         self.limits['反馈速度'] = 15
         self.assertEqual(final['rows'][0]['total'], 104.84)
-        self.assertEqual(self.grades()['rows'][0]['total'], 109.76)
+        self.assertEqual(self.grades()['rows'][0]['total'], 109.84)
         for invalid in (None, '', 'NaN', -1, 5.5):
             self.inputs.manual['a', '建议'] = invalid
             self.assertFalse(self.grades()['complete'])

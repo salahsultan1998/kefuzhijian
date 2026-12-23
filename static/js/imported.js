@@ -44,10 +44,10 @@ function importedSpeed(data) {
   });
   const missing = data.preview?.sources?.feedback?.invalid;
   return `<div class="panel speed-panel"><h2>反馈速度</h2>
-    <small>超时率 = 超时条数 ÷ 有效条数。超过 ${data.rules?.timeout_minutes ?? 360} 分钟计为超时，平均时长仅统计阈值内的有效工单。</small>
+    <small>${speedDescription()}超过 ${data.rules?.timeout_minutes ?? 360} 分钟计为超时，平均时长仅统计阈值内的有效工单。</small>
     ${missing ? `<p class="muted">另有 ${missing} 条反馈时间无效，无法归入考核周期，已在导入时排除。</p>` : ''}
     <div class="speed-scroll"><table><thead><tr><th>远程客服</th><th>反馈总数</th><th>有效条数</th><th>异常条数</th>
-      <th>平均分钟</th><th>超时条数</th><th>超时率</th><th>得分 / ${scoreLimits.反馈速度}</th></tr></thead>
+      <th>平均分钟</th><th>超时条数</th><th>超时率</th><th>得分 / ${maxScore('反馈速度')}</th></tr></thead>
       <tbody>${rows.join('')}</tbody></table></div>
     ${rows.length ? '' : '<p class="muted">本周期没有匹配的反馈记录</p>'}
     ${Object.values(data.stats).some(s => s.late && !s.tickets) ? '<small>此周期仅保存了超时条数。重新导入文件可在新周期查看明细。</small>' : ''}</div>`;
@@ -92,9 +92,40 @@ function auditContent(record) {
     const url = esc(part);
     if (/\.(?:mp3|wav|m4a|ogg|aac)(?:[?#]|$)/i.test(part))
       return `<audio controls preload="none" aria-label="举报语音" src="${url}"></audio> <a href="${url}" target="_blank" rel="noopener noreferrer">打开语音</a>`;
-    return `<a class="review-media" href="${url}" target="_blank" rel="noopener noreferrer">
-      <img loading="lazy" referrerpolicy="no-referrer" src="${url}" alt="审核图片，点击查看原图" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span hidden>预览不可用 · 打开原内容</span></a>`;
+    return `<button class="review-media" aria-label="放大审核图片" onclick="previewImage(this)">
+      <img loading="lazy" referrerpolicy="no-referrer" src="${url}" alt="审核图片"
+        onerror="this.parentElement.hidden=true;this.parentElement.nextElementSibling.hidden=false"></button><a
+      hidden href="${url}" target="_blank" rel="noopener noreferrer">预览不可用 · 打开原内容</a>`;
   }).join('');
+}
+
+function previewImage(button) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'image-preview';
+  dialog.setAttribute('aria-label', '审核图片预览');
+  dialog.innerHTML = '<button aria-label="关闭预览" autofocus>×</button><img alt="审核图片大图" referrerpolicy="no-referrer">';
+  const image = dialog.querySelector('img');
+  image.onerror = () => { dialog.close(); toast('图片加载失败，请重试'); };
+  image.src = button.querySelector('img').src;
+  dialog.onclick = () => dialog.close();
+  dialog.addEventListener('close', () => dialog.remove(), {once:true});
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+const resultIcons = new Map([
+  ['通过', ['pass', 'M5 12l4.5 4.5L19 7']],
+  ['未通过', ['reject', 'M6 6l12 12M6 18L18 6']],
+  ['删除', ['delete', 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7']],
+  ['无操作', ['none', 'M5 12h14']],
+]);
+
+function auditResult(record) {
+  const label = (record.result || '').trim();
+  const icon = resultIcons.get(label);
+  const result = icon ? `<span role="img" class="audit-result ${icon[0]}" title="${label}" aria-label="${label}">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon[1]}"/></svg></span>` : esc(label || '（空）');
+  return result + (module === '封禁处理' && record.end ? `<small class="review-meta">封禁结束时间 ${esc(record.end)}</small>` : '');
 }
 
 const reviewPositions = new Map();
@@ -110,32 +141,78 @@ function reviewPosition(key) {
   return reviewPositions.get(key);
 }
 
+// Save only the visible sample and paging choices. Keep navigation writes
+// separate from the edit queue so a scroll cannot invalidate a grade.
+let positionTimer;
+let pendingPosition;
+let positionWrite = Promise.resolve();
+
+function firstVisibleIndex(list) {
+  const top = list.getBoundingClientRect().top + list.querySelector('.quality-labels').offsetHeight;
+  const row = [...list.querySelectorAll('[data-index]')].find(el => el.getBoundingClientRect().bottom > top);
+  return row ? Number(row.dataset.index) : review.visible[0];
+}
+
 function rememberReview(list) {
   if (!list.isConnected) return;
-  const position = reviewPosition(list.dataset.key);
+  const position = review.position;
   position.top = list.scrollTop;
+  position.anchor = firstVisibleIndex(list);
   try { localStorage.setItem(list.dataset.key, JSON.stringify(position)); } catch { /* In-memory position still works. */ }
+  if (review.readonly) return;
+  const {size, page, filter, anchor, last} = position;
+  pendingPosition = {period:current, module, position:{size, page, filter, anchor, last}};
+  clearTimeout(positionTimer);
+  positionTimer = setTimeout(flushPosition, 350);
 }
+
+function flushPosition() {
+  clearTimeout(positionTimer);
+  if (!pendingPosition) return positionWrite;
+  const {period, module:name, position} = pendingPosition;
+  pendingPosition = null;
+  positionWrite = positionWrite.then(async () => {
+    try {
+      await api('/api/periods/'+period.id+'/review-position', {module:name, position}, true);
+      if (period === current && name === module) $('#position-retry')?.setAttribute('hidden', '');
+    } catch {
+      if (period === current && name === module) $('#position-retry')?.removeAttribute('hidden');
+    }
+  });
+  return positionWrite;
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) flushPosition();
+});
+window.addEventListener('pagehide', flushPosition);
 
 function compactReviewRow(record, index) {
   const {readonly, quality} = review;
   const {mark, comment, status, confirmed} = review.row(index);
   const label = '第 ' + (index+1) + ' 条';
-  const actions = readonly ? `<span>${esc(status || '未确认')}</span>` :
-    `<label class="error-check"><input type="checkbox" aria-label="${label} 标为错误"
-      ${mark === 'bad' ? 'checked' : ''} onchange="markReview(${index},this.checked ? review.bad : review.good)">错误</label>
-    <button class="unknown" aria-label="${label} 无法判断" aria-pressed="${mark === 'skip'}"
-      onclick="markReview(${index},this.getAttribute('aria-pressed') === 'true' ? review.good : '无法判断')">无法判断</button>`;
-  const memo = readonly && !comment ? '' : `<button class="memo ${comment ? 'has-note' : ''}" aria-label="${label} 备注"
+  let actions;
+  if (readonly) {
+    actions = `<span>${esc(status || '未确认')}</span>`;
+  } else if (mark === 'legacy') {
+    actions = `<span>${confirmed ? '历史未计分' : '待复核'}</span>
+      <button onclick="regradeLegacy(${index},review.good)">正确</button>
+      <button onclick="regradeLegacy(${index},review.bad)">错误</button>`;
+  } else {
+    actions = `<label class="error-check"><input type="checkbox" aria-label="${label} 标为错误"
+      ${mark === 'bad' ? 'checked' : ''} onchange="updateReviewDraft(${index},{status:this.checked ? review.bad : review.good})">错误</label>`;
+  }
+  const noteLocked = readonly || mark === 'legacy';
+  const memo = noteLocked && !comment ? '' : `<button class="memo ${comment ? 'has-note' : ''}" aria-label="${label} 备注"
     aria-expanded="false" aria-controls="note-${index}" onclick="toggleReviewNote(${index})">${comment ? '已备注' : '备注'}</button>`;
   return `<div class="quality-line${confirmed ? ' confirmed' : ''}" id="quality-row-${index}" data-index="${index}" data-mark="${mark}">
     <span class="quality-number">${index+1}</span>
     <div class="quality-text" dir="auto">${quality ? sourceText(record.text) : auditContent(record)}${quality ? '' : `<small class="review-meta">${esc(record.type)} · ${esc(record.time)}</small>`}</div>
-    <div class="quality-text" dir="auto">${esc(record.result || '（空）')}${module === '封禁处理' && record.end ? `<small class="review-meta">封禁结束时间 ${esc(record.end)}</small>` : ''}</div>
+    <div class="quality-text" dir="auto">${quality ? esc(record.result || '（空）') : auditResult(record)}</div>
     <div class="quality-actions">${actions}${memo}</div>
     ${memo ? `<div class="review-note" id="note-${index}" hidden>
       <textarea rows="2" dir="auto" aria-label="${label} 备注内容" placeholder="记录原因或需要复查的地方"
-        ${readonly ? 'readonly' : ''} oninput="editReviewNote(this)" onblur="saveReviewNote(this)">${esc(comment)}</textarea>
+        ${noteLocked ? 'readonly' : ''} oninput="editReviewNote(this)" onblur="saveReviewNote(this)">${esc(comment)}</textarea>
     </div>` : ''}</div>`;
 }
 
@@ -169,11 +246,9 @@ function saveReviewNote(field) {
   clearDraft(field);
 }
 
-function markReview(index, status) {
+function regradeLegacy(index, status) {
   updateReviewDraft(index, {status});
-  const row = $('#quality-row-'+index);
-  row.querySelector('input').checked = status === review.bad;
-  row.querySelector('.unknown').setAttribute('aria-pressed', String(status === '无法判断'));
+  $('#quality-row-'+index).outerHTML = compactReviewRow(sourceData().queues[module][index], index);
 }
 
 function updateReviewDraft(index, patch) {
@@ -189,27 +264,28 @@ function updateReviewDraft(index, patch) {
 }
 
 function updateReviewSummary() {
-  const {visible, total, position, readonly, good} = review;
-  const {done, drafts, pending, revise, bad, skip, next} = review.summary();
+  const {total, position, readonly, good} = review;
+  const {done, drafts, pending, revise, bad, good:correct, needsDecision, next} = review.summary();
   $('#quality-done').textContent = done;
-  $('#review-drafts').textContent = drafts ? ' · '+drafts+' 条草稿' : '';
-  $('#review-counts').innerHTML = `<span>${pending ? '预计' : ''}${good} ${visible.length-bad-skip}</span>
-    <span class="${bad ? 'has-errors' : ''}">错误 ${bad}</span><span>无法判断 ${skip}</span>`;
+  $('#review-drafts').textContent = drafts ? ' · '+drafts+' 条草稿待确认' : '';
+  showSync();
+  $('#review-counts').innerHTML = `<span>${pending ? '预计' : ''}${good} ${correct}</span>
+    <span class="${bad ? 'has-errors' : ''}">错误 ${bad}</span>`;
   const back = $('#review-return');
   back.hidden = !Number.isInteger(position.last) || position.last < 0 || position.last >= total;
   if (!back.hidden) back.textContent = '回看第 ' + (position.last+1) + ' 条';
-  const forward = $('#review-next');
-  forward.hidden = !readonly && !pending;
-  forward.disabled = !next;
   if (readonly) return;
   $('#jump-pending').disabled = done >= total;
   const button = $('#confirm-review');
-  if (pending) {
+  if (needsDecision !== undefined) {
+    button.textContent = '复核第 ' + (needsDecision+1) + ' 条';
+  } else if (pending) {
     button.textContent = revise ? (next ? '保存改判并继续' : '保存改判') : (next ? '确认本页并继续' : '确认本页');
   } else {
-    button.textContent = next ? '下一页' : done === total ? '已全部确认' : '返回待确认页';
+    button.textContent = '已全部确认';
   }
-  button.disabled = !pending && !next && done === total;
+  button.hidden = !pending && done !== total;
+  button.disabled = !pending;
 }
 
 function changeReviewPage(page, filter) {
@@ -225,7 +301,7 @@ function renderReview(target) {
   const row = target == null ? null : $('#quality-row-'+target);
   if (row) {
     row.classList.add('returned');
-    row.querySelector('input, button')?.focus({preventScroll:true});
+    row.querySelector('.quality-actions :is(input, button)')?.focus({preventScroll:true});
     row.scrollIntoView({block:'center'});
   }
   rememberReview(list);
@@ -239,9 +315,7 @@ function returnToReview(index) {
 function changeReviewSize(size) {
   if (confirmingReview || !leaveForm()) return;
   const list = $('.quality-scroll');
-  const top = list.getBoundingClientRect().top + $('.quality-labels').offsetHeight;
-  const anchor = [...list.querySelectorAll('[data-index]')].find(row => row.getBoundingClientRect().bottom > top);
-  const index = anchor ? Number(anchor.dataset.index) : review.visible[0];
+  const index = firstVisibleIndex(list);
   renderReview(review.resize(size, index));
 }
 
@@ -257,12 +331,13 @@ async function confirmReviewPage() {
   showSync();
   const key = decisionKey(module);
   try {
-    const {target, complete} = await review.confirm({
+    const {target, complete, needsDecision} = await review.confirm({
       flushDrafts,
       savePage:changes => postEdits(current, key, changes)
     });
     cache.set(key, JSON.stringify(review.entries));
     renderReview(target);
+    if (needsDecision) toast('请先将历史草稿判为正确或错误');
     if (complete) toast(module+'已全部确认');
   } catch (error) {
     if (error.status === 409) stalePeriod = true;
@@ -274,8 +349,8 @@ async function confirmReviewPage() {
   }
 }
 
-function reviewPositionKey() {
-  return 'review-position:' + current.id + ':' + module;
+function reviewPositionKey(name = module) {
+  return 'review-position:' + current.id + ':' + name;
 }
 
 function importedQueue(data) {
@@ -284,40 +359,68 @@ function importedQueue(data) {
     name:module, total:queue.length, entries:reviewEntries(module),
     readonly:current.status === '已完成', position:reviewPosition(reviewPositionKey())
   });
-  return reviewMarkup(queue);
+  return reviewMarkup(queue, true);
 }
 
-function reviewMarkup(queue) {
-  const {position, visible, start, pages, filters, bad, readonly, quality} = review;
+function reviewPager() {
+  const {position, pages, filteredCount} = review;
+  const current = position.page + 1;
+  const sizes = ReviewPage.sizes.map(n => `<option value="${n}" ${n === position.size ? 'selected' : ''}>${n} 条/页</option>`);
+  const numbers = review.pageNumbers().map(n => n === null ? '<span aria-hidden="true">…</span>'
+    : `<button aria-label="第 ${n} 页" ${n === current ? `aria-current="page" data-pages="${pages}"` : ''} onclick="changeReviewPage(${n-1})">${n}</button>`);
+  return `<nav class="review-pager" aria-label="审核分页">
+    <span>共 ${filteredCount} 条</span>
+    <select aria-label="每页条数" onchange="changeReviewSize(Number(this.value))">${sizes.join('')}</select>
+    <div class="page-links">
+      <button aria-label="上一页" ${current === 1 ? 'disabled' : ''} onclick="changeReviewPage(${current-2})">‹</button>
+      ${numbers.join('')}
+      <button aria-label="下一页" ${current === pages ? 'disabled' : ''} onclick="changeReviewPage(${current})">›</button>
+    </div>
+    <form class="page-jump" onsubmit="event.preventDefault();changeReviewPage(this.elements.page.valueAsNumber-1)">
+      <button type="submit">前往</button>
+      <input name="page" type="number" required min="1" max="${pages}" value="${current}" inputmode="numeric"
+        aria-label="跳转页码" onfocus="this.select()"> 页
+    </form>
+  </nav>`;
+}
+
+function reviewMarkup(queue, restore = false) {
+  const {position, visible, start, filters, bad, readonly, quality} = review;
   const rows = visible.map(index => compactReviewRow(queue[index], index));
   const options = filters.map(value => `<option value="${value}" ${value === position.filter ? 'selected' : ''}>${value === bad ? '错误' : value}</option>`);
-  const sizes = ReviewPage.sizes.map(n => `<option ${n === position.size ? 'selected' : ''}>${n}</option>`);
-  const range = visible.length ? `第 ${start+1}–${start+visible.length} 条 · ${position.page+1} / ${pages} 页` : '0 条';
+  const range = visible.length ? `${position.filter === '全部' ? '' : '筛选结果 '}第 ${start+1}–${start+visible.length} 条` : '没有匹配记录';
   const view = review;
   queueMicrotask(() => {
     if (view !== review || !$('.quality-scroll')) return;
     updateReviewSummary();
-    if (position.top) $('.quality-scroll').scrollTop = position.top;
+    if (!restore) return;
+    const list = $('.quality-scroll');
+    const anchor = position.anchor == null ? null : $('#quality-row-'+position.anchor);
+    if (anchor) {
+      list.scrollTop = anchor.getBoundingClientRect().top - list.getBoundingClientRect().top
+        - list.querySelector('.quality-labels').offsetHeight;
+      if (position.anchor > 0) {
+        $('#review-resumed').textContent = ' · 已恢复至第 ' + (position.anchor+1) + ' 条附近';
+      }
+    } else if (position.top) list.scrollTop = position.top;
+    rememberReview(list);
   });
   return `<div class="panel quality-panel ${quality ? '' : 'content-review'}">
     <div class="row review-tools"><h2>${module}</h2>
       <small aria-live="polite">已确认 <span id="quality-done"></span> / ${queue.length} 条<span id="review-drafts"></span></small>
       <select aria-label="检查状态" onchange="changeReviewPage(0,this.value)">${options.join('')}</select>
-      <label class="review-size">每页<select aria-label="每页条数" onchange="changeReviewSize(Number(this.value))">${sizes.join('')}</select>条</label>
       ${readonly ? '' : '<button id="jump-pending" onclick="jumpPending()">下一条待审</button>'}
     </div>
     <div class="quality-scroll" data-key="${esc(reviewPositionKey())}" onscroll="rememberReview(this)">
       <div class="quality-line quality-labels"><span>序号</span><span>${quality ? '玩家反馈' : module === '封禁处理' ? '举报内容' : '审核内容'}</span><span>${quality ? '客服回复' : '原处理结果'}</span><span>${readonly ? '检查结果' : '标记与备注'}</span></div>
       ${rows.join('') || `<p class="muted">${queue.length ? '没有符合筛选条件的条目' : '本周期没有抽检样本'}</p>`}
     </div>
-    <div class="review-summary" ${queue.length ? '' : 'hidden'}><small id="review-range">${range}</small>
+    <div class="review-summary" ${queue.length ? '' : 'hidden'}><small id="review-range">${range}<span id="review-resumed"></span></small>
+      <button id="position-retry" hidden onclick="rememberReview($('.quality-scroll'));flushPosition()">位置同步失败，重试</button>
+      <button id="review-return" onclick="returnToReview(review.position.last)"></button>
       <div id="review-counts" aria-live="polite"></div></div>
     <div class="row review-pages" ${queue.length ? '' : 'hidden'}>
-      <div class="review-back">
-        <button ${position.page===0 ? 'disabled' : ''} onclick="changeReviewPage(review.position.page-1)">上一页</button>
-        <button id="review-next" onclick="changeReviewPage(review.position.page+1)">下一页</button>
-        <button id="review-return" onclick="returnToReview(review.position.last)"></button>
-      </div>
+      ${reviewPager()}
       ${readonly ? '' : '<button class="primary" id="confirm-review" onclick="confirmReviewPage()"></button>'}
     </div></div>`;
 }

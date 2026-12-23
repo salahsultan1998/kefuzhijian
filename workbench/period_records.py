@@ -10,7 +10,7 @@ from .grading import GradeInputs, MANUAL_FIELDS, REVIEWS
 
 
 INDEX = 'demo-periods'
-PROTECTED = ('import:', 'decisions:', 'scores-', 'overrides:')
+PROTECTED = ('import:', 'decisions:', 'scores-', 'overrides:', 'review-position:')
 HIDDEN = (*PROTECTED, 'audit-demo-', 'demo-reviews-')
 MANUAL_MODULES = tuple(dict.fromkeys(module for module, _ in MANUAL_FIELDS))
 
@@ -36,6 +36,15 @@ def edit_targets(period_id):
 
 def edit_target(period_id, key):
     return next((item for item in edit_targets(period_id) if item.key == key), None)
+
+
+def period_keys(period):
+    period_id = period['id']
+    keys = {target.key for target in edit_targets(period_id)}
+    keys.update(('import:' + period_id, 'review-position:' + period_id))
+    if not period.get('isolatedRecords'):
+        keys.update('scores-' + period['name'] + module for module in MANUAL_MODULES)
+    return keys
 
 
 @dataclass
@@ -109,8 +118,28 @@ class PeriodRecords:
             state[INDEX] = json.dumps(periods, ensure_ascii=False)
         return state
 
+    def review_progress(self, period_id):
+        return json.loads(self._read('review-position:' + period_id) or '{}')
+
+    def save_position(self, period_id, module, position):
+        # Navigation never changes the grade revision or the review decisions.
+        progress = self.review_progress(period_id)
+        progress.setdefault('positions', {})[module] = position
+        progress['lastModule'] = module
+        self._put('review-position:' + period_id, progress)
+
     def save_index(self):
         self._put(INDEX, self.periods)
+
+    def delete_period(self, period):
+        self.periods.remove(period)
+        keys = period_keys(period)
+        # Pre-versioned imports can share manual scores stored under the month name.
+        for other in self.imported():
+            keys.difference_update(period_keys(other))
+        self.conn.executemany('DELETE FROM state WHERE user_id=? AND key=?',
+                              [(self.user_id, key) for key in keys])
+        self.save_index()
 
     def save_source(self, period, data):
         self._put('import:' + period['id'], data)

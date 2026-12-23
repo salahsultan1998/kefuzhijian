@@ -2,7 +2,7 @@
 .period-list h1 { font-size: 28px; font-weight: 600; }
 .period-list .panel { margin-top: 20px; padding: 16px 24px; }
 .period-list th:last-child { text-align: right; }
-.period-list summary, .report-choices summary { color: #12695f; cursor: pointer; }
+.period-list summary, .grade-import summary { color: #12695f; cursor: pointer; }
 .period-list details { max-width: 300px; font-size: 13px; overflow-wrap: anywhere; }
 .period-list .period-actions { gap: 8px; }
 .period-list .period-actions button { padding: 8px 16px; }
@@ -31,11 +31,33 @@
 #manual-form input { max-width: 240px; font-variant-numeric: tabular-nums; }
 #manual-form th[scope=row] { color: #203344; }
 #manual-form :read-only:is(input,textarea) { background: #f5f7f7; }
+#manual-form .agent-memo { padding: 6px 10px; white-space: nowrap; color: #126e65; font-size: 14px; }
+#manual-form .agent-memo:is([aria-expanded=true], :hover) { background: #e5f3f0; }
+#manual-form .agent-note td { padding-top: 0; }
+#manual-form .agent-note textarea { display: block; resize: vertical; font-size: 16px; }
+#manual-form tr:has(+ .agent-note:not([hidden])) > * { border-bottom: 0; }
+#manual-form .legacy-note { margin-top: 16px; color: #536672; font-size: 14px; }
+#manual-form .legacy-note p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .manual-actions { margin-top: 16px; }
-.report-choices .row { padding: 20px 0; border-top: 1px solid #dce3e3; }
-.report-choices h3 { font-size: 16px; margin: 0 0 4px; }
-.report-choices details { border-top: 1px solid #dce3e3; padding-top: 16px; }
-.report-choices .import-check { padding: 20px 0; }
+.manual-actions button { white-space: nowrap; }
+.grade-import { border-top: 1px solid #dce3e3; margin-top: 24px; padding-top: 16px; }
+.grade-import .import-check { padding: 20px 0; }
+dialog:is(.period-delete, .report-picker) {
+  width: min(440px, 94vw); padding: 24px; border: 0; border-radius: 12px; color: #203344;
+}
+:is(.period-delete, .report-picker)::backdrop { background: #18293966; }
+:is(.period-delete, .report-picker) h2 { margin: 0 0 16px; font-size: 20px; }
+:is(.period-delete, .report-picker) small { display: block; color: #536672; }
+:is(.period-delete, .report-picker) p { margin: 14px 0; font-size: 15px; }
+:is(.period-delete, .report-picker) label { display: flex; align-items: center; gap: 8px; cursor: pointer; margin: 10px 0; }
+:is(.period-delete, .report-picker) input { width: 17px; height: 17px; margin: 0; accent-color: #12695f; }
+:is(.period-delete, .report-picker) form > div { margin-top: 22px; }
+.period-delete :is(label, [role=alert]) { color: #a4352e; }
+.period-delete .danger { background: #ae352c; color: white; border-color: #ae352c; }
+.period-delete .danger:hover { background: #932b24; }
+.report-picker label:has(:disabled), .report-picker button:disabled { opacity: .65; cursor: wait; }
+.report-picker [role=alert] { color: #a4352e; overflow-wrap: anywhere; }
+.report-picker small { margin-top: 18px; }
 .save-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .save-tools:has(#retry-save:not([hidden])) #save-status, #retry-save { color: #7c480d; border-color: #a77331; }
 header .save-tools #save-status { padding: 0; color: #536672; }
@@ -55,10 +77,16 @@ dialog.late-dialog::backdrop { background: #18293966; }
   .period-list thead { display: none; }
   .period-list :is(tr,td) { display: block; border: 0; padding: 4px; }
   .period-list tr + tr { border-top: 1px solid #dce3e3; }
+  .period-list .period-actions { flex-wrap: wrap; }
+  .period-list .period-actions button, .grade-panel .grade-tools button { padding: 8px 10px; font-size: 14px; }
   .upload-pair { grid-template-columns: minmax(0,1fr); padding: 16px; }
   .import-check { padding-inline: 16px; }
   .create-actions { padding: 16px; }
   .create-actions button { padding: 8px 12px; }
   #manual-form :is(td,th) { padding-inline: 4px; }
   #manual-form input { min-width: 72px; padding: 8px; }
+  #manual-form .agent-memo { padding-inline: 4px; }
+  #manual-form th { overflow-wrap: anywhere; }
+  #manual-form th[scope=row] { min-width: 4em; }
+  .manual-actions { flex-wrap: wrap; }
 }

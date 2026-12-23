@@ -3,7 +3,7 @@ const app = $('#app');
 let periods = JSON.parse(demoStorage.getItem('demo-periods') || '[]');
 let current;
 let module;
-const mods = ['反馈速度','反馈质量','内容审核','封禁处理','竞品报告','游戏体验','建议','临时任务','成绩','导出报告'];
+const mods = ['反馈速度','反馈质量','内容审核','封禁处理','竞品报告','游戏体验','建议','临时任务','成绩'];
 const esc = value => String(value).replace(/[&<>"']/g, c => ({
   '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
 })[c]);
@@ -30,7 +30,8 @@ function periodRow(period, index) {
     <td>${esc(period.start)} 至 ${esc(period.end)}</td><td>${localTime(period.created)}</td>
     <td>${period.status === '已完成' ? '已定稿' : '进行中'}</td>
     <td><div class="period-actions">${action}
-    <button onclick="archivePeriod(${index})">${period.deleted ? '恢复' : '归档'}</button></div></td></tr>`;
+    <button onclick="archivePeriod(${index})">${period.deleted ? '恢复' : '归档'}</button>
+    <button class="delete-period" onclick="deletePeriod(${index})">删除</button></div></td></tr>`;
 }
 
 function showHome(archived = false) {
@@ -52,11 +53,12 @@ async function home() {
   try {
     await drainWrites();
     if (writes.length) return showSync();
+    await flushPosition();
     const state = await api('/api/state');
     periods = JSON.parse(state['demo-periods'] || '[]');
     stalePeriod = false;
-    showSync();
     showHome();
+    showSync();
   } catch (error) { toast(error.message); }
   finally { app.removeAttribute('inert'); }
 }
@@ -70,6 +72,60 @@ async function archivePeriod(index) {
     showHome();
     toast(period.deleted ? '已恢复周期' : '已归档，可从归档列表恢复');
   } catch (error) { toast(error.message); }
+}
+
+function deletePeriod(index) {
+  const period = periods[index];
+  const final = period.status === '已完成';
+  const dialog = document.createElement('dialog');
+  dialog.className = 'period-delete';
+  dialog.setAttribute('aria-labelledby', 'delete-title');
+  dialog.innerHTML = `<form>
+    <h2 id="delete-title">删除考核周期</h2>
+    <b>${esc(period.name)} · v${period.version || 1}</b>
+    <small>${esc(period.start)} 至 ${esc(period.end)} · ${final ? '已定稿' : '进行中'}</small>
+    <p>此版本的抽检样本、审核记录、分数、备注和补录信息将永久删除，无法恢复。其他版本不受影响。</p>
+    ${final ? '<label><input type="checkbox" required>我确认同时删除已定稿成绩</label>' : ''}
+    <p role="alert" hidden></p>
+    <div class="period-actions"><button type="button" autofocus>取消</button>
+      <button class="danger" type="submit">确认删除</button></div></form>`;
+  const form = dialog.querySelector('form');
+  const submit = form.querySelector('[type=submit]');
+  const cancel = form.querySelector('[type=button]');
+  cancel.onclick = () => dialog.close();
+  dialog.oncancel = event => { if (submit.disabled) event.preventDefault(); };
+  dialog.onclose = () => dialog.remove();
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    cancel.disabled = submit.disabled = true;
+    try {
+      const result = await api('/api/periods/'+period.id+'/delete', {
+        confirm:true, confirmFinal:form.querySelector('input')?.checked, archived:Boolean(period.deleted),
+        revision:period.revision || 0, status:period.status
+      });
+      periods = result.periods;
+      if (loadedPeriod === period.id) {
+        loadedPeriod = importedData = savedGrades = review = null;
+        reviewPositions.clear();
+        cache.clear();
+      }
+      try {
+        localStorage.removeItem('module:'+period.id);
+        for (const name of reviewColumns) localStorage.removeItem('review-position:'+period.id+':'+name);
+      } catch { /* Browser storage is optional. */ }
+      dialog.close();
+      showHome(Boolean(period.deleted));
+      toast('已删除 '+period.name+' v'+period.version);
+    } catch (error) {
+      cancel.disabled = submit.disabled = false;
+      const alert = form.querySelector('[role=alert]');
+      alert.textContent = error.message;
+      alert.hidden = false;
+    }
+  };
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
 function create() {
@@ -160,18 +216,22 @@ async function openPeriod(index, selected) {
   app.setAttribute('inert', '');
   syncLabel.textContent = '正在加载周期…';
   try {
-    const {period, state, limits, grades} = await api('/api/periods/'+item.id);
+    const {period, state, limits, grades, progress} = await api('/api/periods/'+item.id);
     cache.clear();
     for (const [key, value] of Object.entries(state)) cache.set(key, value);
     loadedPeriod = null;
     current = periods[index] = period;
+    reviewPositions.clear();
+    for (const [name, position] of Object.entries(progress.positions || {})) {
+      reviewPositions.set(reviewPositionKey(name), position);
+    }
     scoreLimits = limits;
     savedGrades = grades;
     stalePeriod = false;
     let previous;
     try { previous = localStorage.getItem('module:'+current.id); } catch { /* Private browsing */ }
-    const target = selected || (period.status === '已完成' ? '成绩' : previous);
-    module = mods.includes(target) ? target : '反馈速度';
+    const target = selected || (period.status === '已完成' ? '成绩' : progress.lastModule || previous);
+    module = target === '导出报告' ? '成绩' : mods.includes(target) ? target : '反馈速度';
     workspace({justOpened:true});
   } catch (error) {
     showHome();
@@ -203,8 +263,10 @@ function navigate(name) {
     $('.mobile-module select').value = module;
     return;
   }
+  flushPosition();
   module = name;
   workspace();
+  showSync();
   window.scrollTo(0, 0);
 }
 
@@ -231,7 +293,7 @@ async function renderContent(justOpened = false) {
     panel.innerHTML = importedQueue(sourceData());
     return;
   }
-  if (!['成绩', '反馈速度', '导出报告'].includes(module)) {
+  if (!['成绩', '反馈速度'].includes(module)) {
     panel.innerHTML = manualView();
     return;
   }
@@ -250,8 +312,7 @@ async function renderContent(justOpened = false) {
     }
   }
   if (module === '成绩') panel.innerHTML = gradesView();
-  else if (module === '反馈速度') panel.innerHTML = importedSpeed(sourceData());
-  else panel.innerHTML = importedReports();
+  else panel.innerHTML = importedSpeed(sourceData());
 }
 
 function manualKey(name) {
@@ -268,27 +329,46 @@ function manualView() {
   const columns = manualColumns.filter(([name]) => name === module);
   const headers = columns.map(([, , column]) =>
     `<th>${column} / ${scoreLimits[column]} 分</th>`).join('');
-  const rows = current.agents.map(([id, name]) => {
+  const rows = current.agents.map(([id, name], index) => {
     const inputs = columns.map(([, field, column]) => {
       const key = id+'-'+field;
       const value = esc(saved[key] ?? '');
       return `<td><input type="number" step="0.01" min="0" max="${scoreLimits[column]}"
         name="${esc(key)}" value="${value}" aria-label="${esc(name)} ${column}" ${locked ? 'readonly' : ''}></td>`;
     });
-    return `<tr><th scope="row">${esc(name)}</th>${inputs.join('')}</tr>`;
+    const note = saved[id+'-note'] || '';
+    const button = locked && !note ? '—' : `<button type="button" class="agent-memo" aria-expanded="false"
+      aria-controls="agent-note-${index}" aria-label="${esc(name)} 备注" onclick="toggleAgentNote(this)">${note ? '已备注' : '备注'}</button>`;
+    return `<tr><th scope="row">${esc(name)}</th>${inputs.join('')}<td>${button}</td></tr>
+      <tr id="agent-note-${index}" class="agent-note" hidden><td colspan="${columns.length+2}">
+        <textarea rows="2" dir="auto" name="${esc(id)}-note" aria-label="${esc(name)} 备注内容"
+          placeholder="填写${esc(name)}的评分备注（选填）" ${locked ? 'readonly' : ''}
+          onchange="if(this.form.checkValidity()) manualSave()">${esc(note)}</textarea>
+      </td></tr>`;
   });
   return `<div class="panel"><h2>${module}</h2>
     <form id="manual-form" oninput="markDraft(this)" onsubmit="event.preventDefault();manualSave()">
-    <table><thead><tr><th>客服</th>${headers}</tr></thead><tbody>${rows.join('')}</tbody></table>
-    <label for="manual-note">备注</label>
-    <textarea id="manual-note" name="note" rows="2" ${locked ? 'readonly' : ''}>${esc(saved.note || '')}</textarea>
-    ${locked ? '' : '<div class="row manual-actions"><small>切换模块或返回列表时自动保存</small><button class="primary">保存分数</button></div>'}</form></div>`;
+    <table><thead><tr><th>客服</th>${headers}<th>备注</th></tr></thead><tbody>${rows.join('')}</tbody></table>
+    ${saved.note ? `<details class="legacy-note"><summary>历史公共备注</summary><p dir="auto">${esc(saved.note)}</p></details>` : ''}
+    ${locked ? '' : '<div class="row manual-actions"><small>切换模块或返回列表时自动保存</small><button class="primary">保存分数与备注</button></div>'}</form></div>`;
+}
+
+function toggleAgentNote(button) {
+  const row = document.getElementById(button.getAttribute('aria-controls'));
+  const field = row.querySelector('textarea');
+  row.hidden = !row.hidden;
+  button.setAttribute('aria-expanded', String(!row.hidden));
+  button.textContent = row.hidden ? (field.value ? '已备注' : '备注') : '收起';
+  if (!row.hidden) field.focus();
 }
 
 function manualSave() {
   const form = $('#manual-form');
   if (current.status === '已完成' || !form.reportValidity()) return;
-  const values = Object.fromEntries(new FormData(form));
+  const values = JSON.parse(manualValues(module));
+  for (const [field, value] of new FormData(form)) {
+    if (String(values[field] ?? '') !== value) values[field] = value;
+  }
   demoStorage.setItem(manualKey(module), JSON.stringify(values));
   clearDraft(form);
 }
@@ -309,55 +389,4 @@ async function finalizePeriod() {
   } finally {
     app.removeAttribute('inert');
   }
-}
-
-function importedReports() {
-  const data = sourceData();
-  let checked = 0, total = 0;
-  for (const [name, queue] of Object.entries(data.queues)) {
-    const saved = decisions(name);
-    total += queue.length;
-    checked += queue.filter((_,i) => saved[i]?.status).length;
-  }
-  return `<div class="panel report-choices"><h2>导出报告</h2>
-    <div class="row"><div><h3>成绩报告</h3><small>${gradeStatus(savedGrades)} · 含分项成绩与补录原因</small></div>
-      <button class="primary" onclick="exportGrades()" ${current.unassigned ? 'disabled' : ''}>导出成绩报告</button></div>
-    <div class="row"><div><h3>检查明细</h3><small>已确认 ${checked} / ${total} 条 · 仅导出已确认的判定与备注</small></div>
-      <button onclick="exportDetails()" ${checked ? '' : 'disabled'}>导出检查明细</button></div>
-    ${data.preview ? '<details><summary>查看导入核对记录</summary>'+previewTable({preview:data.preview})+'</details>'
-      : '<p class="muted">早期导入的样本缺少原始编号和行号，明细中以匿名序号定位。</p>'}
-  </div>`;
-}
-
-async function exportDetails() {
-  if (!await flushEdits()) return;
-  const data = sourceData();
-  const rows = [];
-  let total = 0;
-  for (const [name, queue] of Object.entries(data.queues)) {
-    const saved = decisions(name);
-    total += queue.length;
-    queue.forEach((record,i) => {
-      const decision = saved[i];
-      if (!decision?.status) return;
-      const columns = [name, i+1, data.names?.[record.owner] ?? record.owner, record.sheet, record.row,
-        record.id, record.time, record.text, record.result, record.end, decision.status, decision.comment];
-      rows.push('<tr>'+columns.map(value=>`<td dir="auto">${esc(value ?? '')}</td>`).join('')+'</tr>');
-    });
-  }
-  const label = data.final ? '定稿' : '草稿';
-  const title = esc(current.name)+' · 检查明细（'+label+'）';
-  const html = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>${title}</title>
-    <style>body{font:14px/1.6 system-ui;color:#203344}table{border-collapse:collapse;width:100%}
-    td,th{padding:8px;border:1px solid #cdd7dc;white-space:pre-wrap;overflow-wrap:anywhere}
-    tr{break-inside:avoid}@page{size:landscape}</style>
-    <h1>${title}</h1><p>${esc(current.start)} 至 ${esc(current.end)} · 版本 ${current.version || 1} · 已检查 ${rows.length} / ${total} 条</p>
-    <p>${(current.files || []).map(esc).join(' · ') || '早期导入未记录来源文件与行号'}</p>
-    <table><thead><tr>${['模块','序号','客服','来源表','行号','原始 ID','时间','原文','处理结果','封禁结束时间','判定','评论'].map(name=>'<th>'+name+'</th>').join('')}</tr></thead>
-    <tbody>${rows.join('')}</tbody></table></html>`;
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
-  link.download = current.start+'-v'+(current.version || 1)+'-检查明细-'+label+'.html';
-  link.click();
-  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }

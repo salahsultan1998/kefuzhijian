@@ -11,9 +11,12 @@ from datetime import timedelta
 from flask import Flask, g, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from workbench.accounts import ensure_account_columns, sync_users
 from workbench.grading import MANUAL, REVIEWS
 from workbench.period_records import PeriodRecords, reserved_key
 from workbench.periods import install_period_routes
+
+USERS_FILE = Path(__file__).resolve().parent / 'config' / 'users.json'
 
 
 def create_app(config=None):
@@ -55,7 +58,15 @@ def create_app(config=None):
           user_id INTEGER NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
           PRIMARY KEY(user_id, key), FOREIGN KEY(user_id) REFERENCES users(id));
         ''')
+        ensure_account_columns(db())
         db().commit()
+
+    users_file = app.config.get('USERS_FILE', None if app.testing else USERS_FILE)
+    if users_file is not None and users_file.exists():
+        try:
+            sync_users(app.config['DATABASE'], users_file)
+        except (ValueError, OSError, sqlite3.Error) as error:
+            raise RuntimeError(f'启动时同步 config/users.json 失败：{error}') from error
 
     def csrf():
         if 'csrf' not in session:
@@ -64,6 +75,11 @@ def create_app(config=None):
 
     @app.before_request
     def protect():
+        if session.get('user_id') and request.endpoint != 'static':
+            account = db().execute('SELECT enabled, session_version FROM users WHERE id=?',
+                                   (session['user_id'],)).fetchone()
+            if not account or not account['enabled'] or account['session_version'] != session.get('version', 0):
+                session.clear()
         if request.path.startswith('/api/') and not session.get('user_id'):
             return jsonify(error='登录已过期，请重新登录'), 401
         if request.method in {'POST', 'PUT', 'DELETE'}:
@@ -84,11 +100,12 @@ def create_app(config=None):
     def login():
         error = None
         if request.method == 'POST':
-            user = db().execute('SELECT * FROM users WHERE username=?',
+            user = db().execute('SELECT * FROM users WHERE username=? AND enabled=1',
                                 (request.form.get('username', ''),)).fetchone()
             if user and check_password_hash(user['password_hash'], request.form.get('password', '')):
                 session.clear()
                 session['user_id'] = user['id']
+                session['version'] = user['session_version']
                 session.permanent = True
                 csrf()
                 return redirect(url_for('index'))
@@ -149,12 +166,18 @@ def add_user(app, username, password):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', nargs='?', choices=['run', 'init-user'], default='run')
+    parser.add_argument('command', nargs='?', choices=['run', 'init-user', 'sync-users'], default='run')
     parser.add_argument('--demo', action='store_true', help='Enable local demo account only')
     parser.add_argument('--port', type=int, default=5001)
     args = parser.parse_args()
-    app = create_app({'DEMO_MODE': args.demo})
-    if args.command == 'init-user':
+    app = create_app({'DEMO_MODE': args.demo, 'USERS_FILE': USERS_FILE if args.command == 'run' else None})
+    if args.command == 'sync-users':
+        try:
+            count = sync_users(app.config['DATABASE'], USERS_FILE)
+            print(f'已同步 {count} 个账号')
+        except (ValueError, OSError, sqlite3.Error) as error:
+            parser.exit(1, f'同步失败：{error}\n')
+    elif args.command == 'init-user':
         try:
             username = input('账号：').strip()
             password = getpass.getpass('密码（至少 8 位）：')

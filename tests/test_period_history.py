@@ -19,6 +19,8 @@ class PeriodHistoryTests(unittest.TestCase):
         self.database = database
         with patch('flask.Flask.auto_find_instance_path', return_value=tmp.name):
             app = create_app({'TESTING': True, 'DATABASE': database})
+        with closing(sqlite3.connect(database)) as conn, conn:
+            conn.executemany("INSERT INTO users(username,password_hash) VALUES(?, '')", [('one',), ('two',)])
         self.client = app.test_client()
         self.client.environ_base['HTTP_X_CSRF_TOKEN'] = 'test'
         self.sign_in(1)
@@ -73,6 +75,17 @@ class PeriodHistoryTests(unittest.TestCase):
         self.assertNotIn(key, self.state('old'))
         self.assertNotIn('scores-older建议', self.state('older'))
         self.assertIsNone(self.suggestion_score('old'))
+
+    def test_deleting_legacy_versions_keeps_shared_scores_until_last_use(self):
+        body = dict(confirm=True, status='进行中', revision=0, archived=False)
+        self.assertEqual(self.client.post('/api/periods/old/delete', json=body).status_code, 200)
+        self.assertEqual(self.suggestion_score('older'), 3)
+        self.assertEqual(self.client.post('/api/periods/older/delete', json=body).status_code, 200)
+        with closing(sqlite3.connect(self.database)) as conn:
+            self.assertIsNone(conn.execute('SELECT value FROM state WHERE user_id=1 AND key=?', (self.legacy,)).fetchone())
+        self.sign_in(2)
+        self.assertIn('import:old', self.state('old'))
+        self.assertIn('import:older', self.state('older'))
 
     def test_empty_id_record_suppresses_legacy_fallback(self):
         with closing(sqlite3.connect(self.database)) as conn, conn:

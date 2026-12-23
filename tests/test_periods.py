@@ -17,6 +17,8 @@ class PeriodRoutes(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.app = create_app({'TESTING': True, 'SECRET_KEY': 'period-test',
                                'DATABASE': str(Path(tmp.name) / 'periods.sqlite')})
+        with closing(sqlite3.connect(self.app.config['DATABASE'])) as conn, conn:
+            conn.executemany("INSERT INTO users(username,password_hash) VALUES(?, '')", [('one',), ('two',)])
         self.client = self.session(1)
         self.limits = {
             '反馈速度': 10, '反馈质量': 30, '内容审核': 15, '封禁处理': 15,
@@ -33,10 +35,10 @@ class PeriodRoutes(unittest.TestCase):
         client.environ_base['HTTP_X_CSRF_TOKEN'] = 'test'
         return client
 
-    def preview(self, errors=()):
+    def preview(self, errors=(), names=None):
         data = {
-            'start': '2026-11-01', 'end': '2026-11-30', 'names': {'a': '测试客服'},
-            'stats': {'a': {'total': 2, 'valid': 2, 'late': 0}},
+            'start': '2026-11-01', 'end': '2026-11-30', 'names': names or {'a': '测试客服'},
+            'stats': {'a': {'total': 2, 'valid': 2, 'late': 0, 'mean': 35}},
             'queues': {
                 '反馈质量': [{'owner': 'a', 'text': '样本文本'}],
                 '内容审核': [{'owner': 'a'}, {'owner': 'a'}],
@@ -134,6 +136,115 @@ class PeriodRoutes(unittest.TestCase):
         self.assertFalse(self.listing()[0]['deleted'])
         self.assertEqual(json.loads(self.details(key)['state'][scores]), {'a-score': '0'})
 
+    def test_delete_checks_owner_and_revision_and_only_removes_this_version(self):
+        key = self.create()
+        sibling = self.commit(self.preview(), True).json['id']
+        kept = self.details(sibling)
+        url = '/api/periods/' + key
+        route = url + '/delete'
+        body = dict(confirm=True, status='进行中', archived=False, revision=0)
+        self.assertEqual(self.client.post(route, json={}).status_code, 400)
+        self.assertEqual(self.session(2).post(route, json=body).status_code, 404)
+        for name, fields in {
+            f'decisions:{key}:内容审核': {'0': {'draft': {'status': '错误'}}},
+            f'scores-{key}建议': {'a-score': 3, 'a-note': '备注'},
+            'overrides:' + key: {'a:封禁处理': {'score': 12, 'reason': '已复核'}},
+        }.items():
+            self.assertEqual(self.edit(key, name, fields).status_code, 200)
+        position = dict(module='内容审核', position=dict(page=0, size=10, filter='全部'))
+        self.assertEqual(self.client.post(url + '/review-position', json=position).status_code, 200)
+        self.assertEqual(self.client.post(route, json=body).status_code, 409)
+        body['revision'] = self.details(key)['period']['revision']
+        self.client.post(url + '/archive', json={'archived': True})
+        self.assertEqual(self.client.post(route, json=body).status_code, 409)
+        body['archived'] = True
+        response = self.client.post(route, json=body)
+        self.assertEqual([p['id'] for p in response.json['periods']], [sibling])
+        self.assertEqual(self.client.post(route, json=body).status_code, 404)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.details(sibling), kept)
+        with closing(sqlite3.connect(self.app.config['DATABASE'])) as conn:
+            self.assertFalse(conn.execute('SELECT key FROM state WHERE instr(key, ?)', (key,)).fetchall())
+
+    def test_delete_rolls_back_if_saving_the_index_fails(self):
+        key = self.create()
+        self.edit(key, f'scores-{key}建议', {'a-score': 4})
+        before = self.details(key)
+        with closing(sqlite3.connect(self.app.config['DATABASE'])) as conn, conn:
+            conn.execute("""CREATE TRIGGER reject_index BEFORE INSERT ON state
+                            WHEN NEW.key='demo-periods' BEGIN SELECT RAISE(ABORT, 'test'); END""")
+        body = dict(confirm=True, status='进行中', archived=False, revision=1)
+        with self.assertLogs(self.app.logger, level='ERROR'):
+            response = self.client.post('/api/periods/' + key + '/delete', json=body)
+        self.assertEqual(response.status_code, 503)
+        self.assertIn('未删除', response.json['error'])
+        self.assertEqual(self.details(key), before)
+
+    def test_grade_pdf_rejects_stale_or_inaccessible_periods(self):
+        key = self.create()
+        url = '/api/periods/' + key
+        route = url + '/grades.pdf'
+        body = dict(status='进行中', revision=0, limits=self.limits)
+        self.assertEqual(self.session(2).post(route, json=body).status_code, 404)
+        self.assertEqual(self.client.post(route, json={**body, 'limits': {}}).status_code, 409)
+        self.assertEqual(self.client.post(route, json={**body, 'revision': 5}).status_code, 409)
+        with patch('workbench.periods.grade_pdf', return_value=BytesIO(b'%PDF-test')) as render:
+            result = self.client.post(route, json=body)
+            self.assertEqual(result.mimetype, 'application/pdf')
+            self.assertEqual(result.data, b'%PDF-test')
+            self.assertEqual(render.call_args.args[1], self.grade_snapshot(key))
+        self.client.post(url + '/archive', json={'archived': True})
+        self.assertEqual(self.client.post(route, json=body).status_code, 404)
+
+    def test_agent_reports_reject_stale_wrong_owner_and_archived_requests(self):
+        key = self.create()
+        url = f'/api/periods/{key}'
+        route = url + '/reports.zip'
+        body = dict(scope='errors', status='进行中', revision=0, limits=self.limits)
+        self.assertEqual(self.session(2).post(route, json=body).status_code, 404)
+        self.assertEqual(self.client.post(route, json={**body, 'scope': 'raw'}).status_code, 400)
+        self.assertEqual(self.client.post(route, json={**body, 'limits': {}}).status_code, 409)
+        self.assertEqual(self.edit(key, f'scores-{key}建议', {'a-note': '仅本人可见'}).status_code, 200)
+        self.assertEqual(self.client.post(route, json=body).status_code, 409)
+        body['revision'] = 1
+        with patch('workbench.periods.agent_archive', return_value=BytesIO(b'PK-test')) as render:
+            result = self.client.post(route, json=body)
+            self.assertEqual(result.mimetype, 'application/zip')
+            self.assertEqual(render.call_args.args[2:], (self.grade_snapshot(key), self.limits, 'errors'))
+        self.client.post(url + '/archive', json={'archived': True})
+        self.assertEqual(self.client.post(route, json=body).status_code, 404)
+
+    def test_review_position_resumes_across_sessions_without_changing_grades(self):
+        key = self.create()
+        url = f'/api/periods/{key}'
+        route = url + '/review-position'
+        reviews = f'decisions:{key}:内容审核'
+        draft = {'1': {'draft': {'status': '错误', 'comment': '待复核'}}}
+        edit = self.edit(key, reviews, draft).json
+        self.assertTrue(edit['savedAt'])
+        grades = self.grade_snapshot(key)
+        positions = {
+            '反馈质量': {'page': 0, 'size': 50, 'filter': '全部'},
+            '内容审核': {'page': 0, 'size': 20, 'filter': '待检查', 'anchor': 1, 'last': 1},
+        }
+        for module, pos in positions.items():
+            body = {'module': module, 'position': pos}
+            self.assertEqual(self.client.post(route, json=body).status_code, 200)
+        self.assertEqual(self.session(2).post(route, json=body).status_code, 404)
+        self.assertEqual(self.client.put('/api/state/review-position:' + key, json={'value': '{}'}).status_code, 409)
+        for change in [{'filter': '无法判断'}, {'size': 0}, {'page': -1}, {'last': True}]:
+            invalid = {'module': '内容审核', 'position': {**positions['内容审核'], **change}}
+            self.assertEqual(self.client.post(route, json=invalid).status_code, 400)
+        resumed = self.session(1).get(url).json
+        self.assertEqual(resumed['progress'], {'lastModule': '内容审核', 'positions': positions})
+        self.assertEqual(resumed['period']['reviewSaved'], {'内容审核': edit['savedAt']})
+        self.assertEqual(resumed['period']['revision'], edit['revision'])
+        self.assertEqual(json.loads(resumed['state'][reviews]), draft)
+        self.assertEqual(self.grade_snapshot(key), grades)
+        self.assertNotIn('positions', self.listing()[0])
+        self.client.post(url + '/archive', json={'archived': True})
+        self.assertEqual(self.client.post(route, json=body).status_code, 404)
+
     def test_two_windows_merge_distinct_rows_but_refuse_stale_edits(self):
         key = self.create()
         second = self.session(1)
@@ -164,7 +275,12 @@ class PeriodRoutes(unittest.TestCase):
             item = {'a:' + column: {'score': 3, 'reason': '测试'}}
             self.assertEqual(self.edit(key, 'overrides:' + key, item).status_code, 409)
         self.assertNotIn('overrides:' + key, self.details(key)['state'])
-        self.assertEqual(self.edit(key, reviews, {'0': {'status': '无法判断'}}).status_code, 200)
+        for value in [{'status': '无法判断'}, {'draft': {'status': '无法判断'}}]:
+            self.assertEqual(self.edit(key, reviews, {'0': value}).status_code, 400)
+        # Only pre-existing versions can contain an excluded decision.
+        with closing(sqlite3.connect(self.app.config['DATABASE'])) as conn, conn:
+            conn.execute('INSERT INTO state VALUES (1,?,?)',
+                         (reviews, json.dumps({'0': {'status': '无法判断'}})))
         item = {'a:反馈质量': {'score': 0, 'reason': '原始内容无法读取'}}
         self.assertEqual(self.edit(key, 'overrides:' + key, item, revision=1).status_code, 200)
 
@@ -206,7 +322,7 @@ class PeriodRoutes(unittest.TestCase):
         key = self.create()
         other = self.session(1)
         reviews = f'decisions:{key}:内容审核'
-        confirmed = {'0': {'status': '正常'}, '1': {'status': '无法判断', 'comment': '图片过期'}}
+        confirmed = {'0': {'status': '正常'}, '1': {'status': '正常', 'comment': '图片已核对'}}
         staged = {i: {'draft': record} for i, record in confirmed.items()}
         missing = self.edit(key, reviews, confirmed, before=staged)
         self.assertEqual(missing.status_code, 409)
@@ -248,6 +364,8 @@ class PeriodRoutes(unittest.TestCase):
         result = self.client.post(route, json={'revision': 0, 'limits': self.limits})
         self.assertEqual(result.status_code, 400)
         self.assertIn('客服名单', result.json['error'])
+        self.assertEqual(self.client.post('/api/periods/' + key + '/grades.pdf',
+                                          json={'revision': 0, 'limits': self.limits, 'status': '进行中'}).status_code, 409)
         self.assertEqual(self.edit(key, f'decisions:{key}:反馈质量', {'0': {'status': '合格'}}).status_code, 200)
         self.assertEqual(self.details(key)['period']['sampleCounts']['反馈质量'], 1)
 
@@ -272,6 +390,23 @@ class PeriodRoutes(unittest.TestCase):
         self.assertEqual(cells['竞品完成度']['score'], 1.23)
         self.assertEqual(cells['竞品质量']['score'], 0)
 
+    def test_manual_notes_follow_agent_and_module_without_affecting_grades(self):
+        key = self.commit(self.preview(names={'a': '甲', 'a-2': '乙'})).json['id']
+        before = self.grade_snapshot(key)
+        second = self.session(1)
+        for module in ('竞品报告', '游戏体验', '建议', '临时任务'):
+            manual = f'scores-{key}{module}'
+            self.assertEqual(self.edit(key, manual, {'a-note': module}).status_code, 200)
+            other = {'a-2-note': 'ملاحظة'}
+            self.assertEqual(self.edit(key, manual, other, client=second).status_code, 200)
+            self.assertEqual(self.edit(key, manual, {'a-note': '冲突'}, client=second).status_code, 409)
+            self.assertEqual(json.loads(self.details(key)['state'][manual]), {'a-note': module, **other})
+        self.assertEqual(self.grade_snapshot(key), before)
+        self.assertEqual(self.edit(key, manual, {'a-note': ''}, before={'a-note': '临时任务'}).status_code, 200)
+        for invalid in [{'missing-note': '备注'}, {'a-note': 1}]:
+            self.assertEqual(self.edit(key, manual, {'a-score': 5, **invalid}).status_code, 400)
+        self.assertEqual(json.loads(self.details(key)['state'][manual]), {'a-note': '', **other})
+
     def test_manual_bounds_and_override_reason_are_atomic(self):
         key = self.create()
         manual = f'scores-{key}竞品报告'
@@ -289,17 +424,19 @@ class PeriodRoutes(unittest.TestCase):
         self.assertEqual((cell['score'], cell['reason']), (0, '主管已复核'))
 
     def test_finalize_requires_complete_current_data_then_locks_results(self):
+        rule = {'满分': 10, '满分时长': 30, '扣分间隔': 10, '每次扣分': 1, '最低分': 0}
+        self.limits['反馈速度'] = rule
         key = self.create()
         route = '/api/periods/' + key + '/finalize'
         finalize = {'limits': self.limits.copy(), 'revision': 0}
         self.assertEqual(self.client.post(route, json=finalize).status_code, 409)
         updates = {
             f'decisions:{key}:反馈质量': {'0': {'status': '合格'}},
-            f'decisions:{key}:内容审核': {'0': {'status': '正常'}, '1': {'status': '无法判断'}},
+            f'decisions:{key}:内容审核': {'0': {'status': '正常'}, '1': {'status': '正常'}},
             f'scores-{key}竞品报告': {'a-score': 5, 'a-quality': 10},
             f'scores-{key}游戏体验': {'a-score': 10},
             f'scores-{key}临时任务': {'a-score': 5},
-            f'scores-{key}建议': {'a-score': 5},
+            f'scores-{key}建议': {'a-score': 5, 'a-note': '可执行'},
             'overrides:' + key: {'a:封禁处理': {'score': 12, 'reason': '无样本，主管复核'}},
         }
         for revision, (name, fields) in enumerate(updates.items()):
@@ -307,7 +444,7 @@ class PeriodRoutes(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.json)
         self.assertEqual(self.client.post(route, json=finalize).status_code, 409)
         feedback = f'decisions:{key}:反馈质量'
-        staged = {'0': {'status': '合格', 'draft': {'status': '无法判断'}}}
+        staged = {'0': {'status': '合格', 'draft': {'status': '不合格'}}}
         self.assertEqual(self.edit(key, feedback, staged, before=updates[feedback]).status_code, 200)
         pending = self.grade_snapshot(key)
         self.assertFalse(pending['complete'])
@@ -317,9 +454,9 @@ class PeriodRoutes(unittest.TestCase):
         self.assertEqual(self.client.post(route, json=finalize).status_code, 409)
         self.assertEqual(self.edit(key, feedback, updates[feedback], before=staged).status_code, 200)
         finalize['revision'] = self.details(key)['period']['revision']
-        self.limits['反馈速度'] = 20
+        self.limits['反馈速度'] = {**rule, '满分时长': 40}
         self.assertEqual(self.client.post(route, json=finalize).status_code, 409)
-        self.limits['反馈速度'] = 10
+        self.limits['反馈速度'] = rule
         preview = self.grade_snapshot(key)
         self.assertTrue(preview['complete'])
         locked = self.client.post(route, json=finalize)
@@ -328,7 +465,9 @@ class PeriodRoutes(unittest.TestCase):
         saved = json.loads(self.details(key)['state']['import:' + key])['final']
         self.assertEqual(saved['grades'], preview)
         self.assertEqual(saved['at'], locked.json['period']['finalizedAt'])
-        self.assertEqual(saved['grades']['rows'][0]['total'], 102)
+        self.assertEqual(saved['grades']['rows'][0]['total'], 101.5)
+        position = {'module': '内容审核', 'position': {'page': 0, 'size': 20, 'filter': '全部'}}
+        self.assertEqual(self.client.post(f'/api/periods/{key}/review-position', json=position).status_code, 409)
         self.assertEqual(saved['grades']['rows'][0]['cells'][3]['reason'], '无样本，主管复核')
         self.limits['反馈速度'] = 20
         self.assertEqual(self.client.post(route, json=finalize).json, locked.json)
@@ -339,10 +478,24 @@ class PeriodRoutes(unittest.TestCase):
             self.assertEqual(self.client.put('/api/state/' + field, json={'value': '{}'}).status_code, 409)
             self.assertEqual(self.client.delete('/api/state/' + field).status_code, 409)
         self.assertEqual(json.loads(self.details(key)['state']['import:' + key])['final'], saved)
-        self.assertEqual(saved['limits']['反馈速度'], 10)
+        self.assertEqual(saved['limits']['反馈速度'], rule)
         with patch('workbench.periods.get_limits', side_effect=ValueError('无效配置')):
             self.assertEqual(self.details(key)['limits'], saved['limits'])
             self.assertEqual(self.grade_snapshot(key), preview)
             info = self.client.get('/api/periods/' + key + '/revision').json
             self.assertEqual(info['status'], '已完成')
             self.assertIsNone(info['limits'])
+            with patch('workbench.periods.grade_pdf', return_value=BytesIO(b'%PDF-test')) as render:
+                pdf = self.client.post(f'/api/periods/{key}/grades.pdf', json={**finalize, 'status': '已完成'})
+                self.assertEqual(pdf.status_code, 200)
+                self.assertEqual(render.call_args.args[1:], (preview, saved['limits']))
+            with patch('workbench.periods.agent_archive', return_value=BytesIO(b'PK-test')) as export:
+                result = self.client.post(f'/api/periods/{key}/reports.zip',
+                                          json={**finalize, 'status': '已完成', 'scope': 'all'})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(export.call_args.args[2:], (preview, saved['limits'], 'all'))
+        delete = f'/api/periods/{key}/delete'
+        body = dict(confirm=True, status='已完成', revision=finalize['revision'], archived=False)
+        self.assertEqual(self.client.post(delete, json=body).status_code, 400)
+        self.assertEqual(self.client.post(delete, json={**body, 'confirmFinal': True}).status_code, 200)
+        self.assertEqual(self.listing(), [])

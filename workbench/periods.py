@@ -1,14 +1,18 @@
 """Supervisor-owned periods. Only explicit, versioned changes may edit an import."""
 import hashlib
 import json
+import sqlite3
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from flask import jsonify, request, session
+from flask import jsonify, request, send_file, session
 
-from .grading import MANUAL_FIELDS, REVIEWS, build_grades, parse_score, unassigned_count, validate_limits
+from .agent_reports import agent_archive
+from .grade_report import grade_pdf
+from .grading import (MANUAL_FIELDS, REVIEWS, build_grades, maximum, parse_score,
+                      review_statuses, unassigned_count, validate_limits)
 from .import_records import import_records
 from .period_records import MissingSource, PeriodRecords, edit_target
 
@@ -117,7 +121,9 @@ def install_period_routes(app, db):
 
     @app.get('/api/periods/<period_id>')
     @app.get('/api/periods/<period_id>/grades', defaults={'grades_only': True})
-    def open_period(period_id, grades_only=False):
+    @app.post('/api/periods/<period_id>/grades.pdf', defaults={'download': 'grades'})
+    @app.post('/api/periods/<period_id>/reports.zip', defaults={'download': 'reports'})
+    def open_period(period_id, grades_only=False, download=False):
         with db() as conn:
             conn.execute('BEGIN')
             records = PeriodRecords(conn, session['user_id'])
@@ -125,6 +131,8 @@ def install_period_routes(app, db):
             if not period or period.get('deleted'):
                 return jsonify(error='周期不存在或已移入归档'), 404
             snapshot = records.snapshot(period)
+            if not grades_only and not download:
+                progress = records.review_progress(period_id)
         data = snapshot.source
         period['unassigned'] = unassigned_count(period, data)
         try:
@@ -133,12 +141,48 @@ def install_period_routes(app, db):
             else:
                 limits = get_limits()
                 grades = build_grades(period, data, snapshot.grade_inputs(), limits, preview=True)
+            if download:
+                body = request.get_json(silent=True)
+                if period['unassigned']:
+                    return jsonify(error='样本归属待核对，暂不能导出报告'), 409
+                if (not isinstance(body, dict) or body.get('revision') != period.get('revision', 0)
+                        or body.get('status') != period['status'] or body.get('limits') != limits):
+                    return jsonify(error='周期或评分配置已更新，请重新载入成绩'), 409
+                label = '定稿' if data.get('final') else '草稿'
+                if download == 'reports':
+                    archive = agent_archive(period, snapshot, grades, limits, body.get('scope'))
+                    scope = '仅错误' if body['scope'] == 'errors' else '全部已确认'
+                    filename = f"客服个人报告_{period['start'][:7]}_v{period['version']}_{label}_{scope}.zip"
+                    return send_file(archive, mimetype='application/zip', as_attachment=True, download_name=filename)
+                filename = f"客服绩效汇总_{period['start'][:7]}_v{period['version']}_{label}.pdf"
+                return send_file(grade_pdf(period, grades, limits), mimetype='application/pdf',
+                                 as_attachment=True, download_name=filename)
         except ValueError as error:
             return jsonify(error=str(error)), 400
         if grades_only:
             return jsonify(grades=grades, limits=limits, status=period['status'],
                            revision=period.get('revision', 0))
-        return jsonify(period=period, state=snapshot.state, limits=limits, grades=grades)
+        return jsonify(period=period, state=snapshot.state, limits=limits, grades=grades, progress=progress)
+
+    @app.post('/api/periods/<period_id>/review-position')
+    def save_position(period_id):
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or body.get('module') not in REVIEWS:
+            return jsonify(error='无效的审核模块'), 400
+        module = body['module']
+        position = body.get('position')
+        if not valid_position(position, module):
+            return jsonify(error='无效的审核位置'), 400
+        with db() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            records = PeriodRecords(conn, session['user_id'])
+            period = records.find(period_id)
+            if not period or period.get('deleted'):
+                return jsonify(error='周期不存在或已移入归档'), 404
+            if period['status'] != '进行中':
+                return jsonify(error='该周期已定稿'), 409
+            records.save_position(period_id, module, position)
+        return jsonify(ok=True)
 
     @app.get('/api/periods/<period_id>/revision')
     def check_revision(period_id):
@@ -164,6 +208,30 @@ def install_period_routes(app, db):
                 return jsonify(error='周期不存在'), 404
             period['deleted'] = body['archived']
             records.save_index()
+        return jsonify(periods=records.imported())
+
+    @app.post('/api/periods/<period_id>/delete')
+    def delete_period(period_id):
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or body.get('confirm') is not True:
+            return jsonify(error='请确认永久删除此周期'), 400
+        try:
+            with db() as conn:
+                conn.execute('BEGIN IMMEDIATE')
+                records = PeriodRecords(conn, session['user_id'])
+                period = records.find(period_id)
+                if not period:
+                    return jsonify(error='周期不存在或已删除'), 404
+                if (body.get('revision') != period.get('revision', 0)
+                        or body.get('status') != period['status']
+                        or body.get('archived') is not bool(period.get('deleted'))):
+                    return jsonify(error='周期已更新，请刷新列表后重新确认删除'), 409
+                if period['status'] == '已完成' and body.get('confirmFinal') is not True:
+                    return jsonify(error='请确认同时删除已定稿成绩'), 400
+                records.delete_period(period)
+        except sqlite3.Error:
+            app.logger.exception('Failed to delete period')
+            return jsonify(error='数据库写入失败，未删除周期，请稍后重试'), 503
         return jsonify(periods=records.imported())
 
     @app.post('/api/periods/<period_id>/edits')
@@ -205,7 +273,7 @@ def install_period_routes(app, db):
                 if not isinstance(change, dict) or not {'before', 'after'} <= change.keys():
                     return jsonify(error='缺少修改前后的值'), 400
                 previous, updated = change['before'], change['after']
-                if not valid_edit(target, field, updated, period, limits):
+                if not valid_edit(target, field, updated, period, limits, saved.get(field)):
                     return jsonify(error='请检查评分、判定或补录原因'), 400
                 if saved.get(field) == updated:
                     continue
@@ -219,8 +287,11 @@ def install_period_routes(app, db):
                 changed = True
                 saved[field] = updated
             if changed:
+                if target.kind == 'review':
+                    period.setdefault('reviewSaved', {})[target.module] = timestamp()
                 records.save_edit(period, target, saved)
-        return jsonify(revision=period.get('revision', 0), stale=body.get('revision') != revision)
+        return jsonify(revision=period.get('revision', 0), stale=body.get('revision') != revision,
+                       savedAt=period.get('reviewSaved', {}).get(target.module))
 
     @app.post('/api/periods/<period_id>/finalize')
     def finalize_period(period_id):
@@ -256,18 +327,32 @@ def install_period_routes(app, db):
         return jsonify(period=period)
 
 
+def valid_position(pos, module):
+    if not isinstance(pos, dict) or not pos.keys() <= {'page', 'size', 'filter', 'anchor', 'last'}:
+        return False
+    if type(pos.get('size')) is not int or pos['size'] not in (10, 20, 50, 100):
+        return False
+    if pos.get('filter') not in ('全部', '待检查', *review_statuses(module)):
+        return False
+    return 'page' in pos and all(type(pos[k]) is int and 0 <= pos[k] < 2**31
+                                 for k in ('page', 'anchor', 'last') if k in pos)
+
+
 def confirmed_part(record):
     return {key: value for key, value in record.items() if key != 'draft'}
 
 
-def valid_decision(record, allowed):
+def valid_decision(record, allowed, saved):
     if not isinstance(record, dict) or not record.keys() <= {'status', 'comment', 'draft'}:
         return False
     if not isinstance(record.get('comment', ''), str):
         return False
     # A pre-existing comment without a decision remains unconfirmed.
     if 'status' in record and record['status'] not in allowed:
-        return False
+        # Only a regrade can retain an old excluded decision underneath its draft.
+        if not (record['status'] == '无法判断' and saved and saved.get('status') == '无法判断'
+                and 'draft' in record):
+            return False
     if 'draft' not in record:
         return True
     draft = record['draft']
@@ -275,12 +360,12 @@ def valid_decision(record, allowed):
             and draft.get('status') in allowed and isinstance(draft.get('comment', ''), str))
 
 
-def valid_edit(target, field, updated, period, limits):
+def valid_edit(target, field, updated, period, limits, saved):
     if target.kind == 'review':
-        allowed = ('合格', '不合格', '无法判断') if target.module == '反馈质量' else ('正常', '错误', '无法判断')
+        allowed = review_statuses(target.module)
         count = period['sampleCounts'].get(target.module, 0)
         return (field.isdecimal() and len(field) <= len(str(count)) and str(int(field)) == field
-                and int(field) < count and valid_decision(updated, allowed))
+                and int(field) < count and valid_decision(updated, allowed, saved))
     if field == 'note' and target.kind == 'manual':
         return isinstance(updated, str)
     people = {person[0] for person in period['agents']}
@@ -293,10 +378,12 @@ def valid_edit(target, field, updated, period, limits):
         value = updated.get('score')
     else:
         owner, _, suffix = field.rpartition('-')
+        if suffix == 'note':
+            return owner in people and isinstance(updated, str)
         column = MANUAL_FIELDS.get((target.module, suffix))
         if owner not in people or column is None:
             return False
         if updated == '':
             return True
         value = updated
-    return parse_score(value, limits[column]) is not None
+    return parse_score(value, maximum(limits, column)) is not None
