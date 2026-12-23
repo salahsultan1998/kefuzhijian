@@ -64,6 +64,24 @@ header .save-tools #save-status { padding: 0; color: #536672; }
 header:has(#retry-save:not([hidden])) { position: sticky; top: 0; z-index: 30; }
 body > header:has(.brand) { min-height: 64px; height: auto; padding-block: 8px; gap: 8px; }
 body > header .brand { flex-shrink: 0; }
+.period-heading:empty { display: none; }
+.period-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-width: 0; margin-right: auto; }
+.period-heading h1 { margin: 0; font-size: 19px; line-height: 1.3; font-weight: 650; letter-spacing: -.4px; overflow-wrap: anywhere; }
+.period-version { padding: 1px 7px; border-radius: 5px; background: #f1f4f5; color: #536672; font-size: 12px; font-weight: 500; }
+.period-dates { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; color: #556773; font-size: 14px; font-variant-numeric: tabular-nums; }
+.period-dates span { display: inline-flex; align-items: center; gap: 7px; color: #12695f; font-size: 13px; font-weight: 500; }
+.period-dates span::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #168776; }
+body:has(.period-shell) .brand { display: flex; align-items: center; line-height: 35px; }
+body:has(.period-shell) .brand small { display: none; }
+body:has(.period-shell) .save-tools { justify-content: flex-end; overflow-wrap: anywhere; }
+@media (min-width: 1024px) {
+  body:has(.period-shell) > header { padding-left: 0; gap: 0; }
+  body:has(.period-shell) .brand { width: var(--rail-width); padding-left: 24px; border-right: 1px solid #dce3e3; }
+  .period-heading { padding: 0 16px 0 var(--page-inset); }
+  .period-dates { margin-left: 6px; }
+  body:has(.period-shell) .save-tools { gap: 18px; max-width: 35%; }
+  body:has(.period-shell) .save-tools button { padding: 7px 15px; font-size: 14px; white-space: nowrap; }
+}
 .period-shell .muted, .period-shell small { color: #536672; }
 button:disabled { cursor: default; }
 :where(button,summary,select):focus-visible { outline: 2px solid #16776f; outline-offset: 2px; }
@@ -71,6 +89,10 @@ dialog.late-dialog { border: 0; border-radius: 12px; }
 dialog.late-dialog::backdrop { background: #18293966; }
 @media(max-width:760px) {
   body > header:has(.brand) { padding-inline: 16px; flex-wrap: wrap; }
+  .period-heading { order: 1; flex-basis: 100%; }
+  .period-heading h1 { font-size: 16px; }
+  .period-dates { font-size: 12px; gap: 4px 12px; }
+  body:has(.period-shell) .save-tools { margin-left: auto; }
   header button { padding: 6px 8px; font-size: 14px; }
   .period-list { padding: 0 16px; }
   .period-list .panel { padding: 8px 12px; }

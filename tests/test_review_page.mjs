@@ -42,6 +42,57 @@ for (const [name, good, bad] of [
   });
 }
 
+for (const name of ['内容审核', '封禁处理']) {
+  test(name + ' filters original results independently and stops after confirming one side', async () => {
+    const results = ['通过', ' 未通过 ', '通过', '未通过', '删除', '无操作', '禁言'];
+    const view = page({name, total:results.length, results, entries:{0:{status:'错误'}, 1:{status:'正常'}}});
+    view.filterResult('未通过');
+    assert.deepEqual(view.visible, [1, 3]);
+    view.move(0, '待检查');
+    assert.deepEqual(view.visible, [3]);
+    view.edit(3, {status:'错误'});
+    assert.equal(view.jumpPending(), 3);
+    const outcome = await view.confirm({
+      flushDrafts:async () => {},
+      savePage:async changes => assert.deepEqual(Object.keys(changes), ['3']),
+    });
+    assert.equal(outcome.resultComplete, true);
+    assert.equal(view.summary().done, 3);
+    assert.equal(view.summary().pendingInResult, false);
+    assert.deepEqual(view.visible, []);
+    assert.equal(view.jumpPending(), undefined);
+    assert.equal(view.position.result, '未通过');
+    view.move(0, '错误');
+    assert.deepEqual(view.visible, [3]);
+    view.filterResult('通过');
+    assert.deepEqual(view.visible, [0]);
+    view.move(0, '待检查');
+    assert.deepEqual(view.visible, [2]);
+    for (const [result, index] of [['删除', 4], ['无操作', 5], ['其他', 6]]) {
+      view.filterResult(result);
+      assert.deepEqual(view.visible, [index]);
+    }
+    view.filterResult('');
+    assert.deepEqual(view.visible, [2, 4, 5, 6]);
+  });
+}
+
+test('a saved original result survives paging and resizing, and never filters feedback replies', () => {
+  const results = Array.from({length: 50}, (_, i) => i % 2 ? '未通过' : '通过');
+  const position = {page:1, size:10, filter:'待检查', result:'通过', anchor:24};
+  const view = page({name:'内容审核', total:50, results, position});
+  assert.equal(view.visible[0], 20);
+  assert.equal(view.filteredCount, 25);
+  view.resize(20, 24);
+  assert.ok(view.visible.includes(24));
+  assert.ok(view.visible.every(index => index % 2 === 0));
+  view.returnTo(3);
+  assert.ok(view.visible.includes(3));
+  assert.equal(view.position.result, undefined);
+  const feedback = page({results, position:{size:10, result:'通过'}});
+  assert.equal(feedback.filteredCount, 25);
+});
+
 test('reopening and undoing a decision restores the original, including its note', () => {
   const original = {status: '不合格', comment: '原备注'};
   const view = page({entries: {4: {...original}}});

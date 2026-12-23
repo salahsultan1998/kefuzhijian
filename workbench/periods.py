@@ -328,7 +328,9 @@ def install_period_routes(app, db):
 
 
 def valid_position(pos, module):
-    if not isinstance(pos, dict) or not pos.keys() <= {'page', 'size', 'filter', 'anchor', 'last'}:
+    if not isinstance(pos, dict) or not pos.keys() <= {'page', 'size', 'filter', 'result', 'anchor', 'last'}:
+        return False
+    if 'result' in pos and (module == '反馈质量' or pos['result'] not in ('通过', '未通过', '删除', '无操作', '其他')):
         return False
     if type(pos.get('size')) is not int or pos['size'] not in (10, 20, 50, 100):
         return False

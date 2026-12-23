@@ -113,18 +113,18 @@ function previewImage(button) {
   dialog.showModal();
 }
 
+const passIcon = {style:'pass', path:'M5 12l4.5 4.5L19 7', symbol:'✅'};
+const rejectIcon = {style:'reject', path:'M6 6l12 12M6 18L18 6', symbol:'❌'};
 const resultIcons = new Map([
-  ['通过', ['pass', 'M5 12l4.5 4.5L19 7']],
-  ['未通过', ['reject', 'M6 6l12 12M6 18L18 6']],
-  ['删除', ['delete', 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7']],
-  ['无操作', ['none', 'M5 12h14']],
+  ['通过', passIcon], ['无操作', passIcon],
+  ['未通过', rejectIcon], ['删除', rejectIcon],
 ]);
 
 function auditResult(record) {
   const label = (record.result || '').trim();
   const icon = resultIcons.get(label);
-  const result = icon ? `<span role="img" class="audit-result ${icon[0]}" title="${label}" aria-label="${label}">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon[1]}"/></svg></span>` : esc(label || '（空）');
+  const result = icon ? `<span role="img" class="audit-result ${icon.style}" title="${label}" aria-label="${label}">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon.path}"/></svg></span>` : esc(label || '（空）');
   return result + (module === '封禁处理' && record.end ? `<small class="review-meta">封禁结束时间 ${esc(record.end)}</small>` : '');
 }
 
@@ -160,8 +160,8 @@ function rememberReview(list) {
   position.anchor = firstVisibleIndex(list);
   try { localStorage.setItem(list.dataset.key, JSON.stringify(position)); } catch { /* In-memory position still works. */ }
   if (review.readonly) return;
-  const {size, page, filter, anchor, last} = position;
-  pendingPosition = {period:current, module, position:{size, page, filter, anchor, last}};
+  const {size, page, filter, result, anchor, last} = position;
+  pendingPosition = {period:current, module, position:{size, page, filter, result, anchor, last}};
   clearTimeout(positionTimer);
   positionTimer = setTimeout(flushPosition, 350);
 }
@@ -197,10 +197,10 @@ function compactReviewRow(record, index) {
   } else if (mark === 'legacy') {
     actions = `<span>${confirmed ? '历史未计分' : '待复核'}</span>
       <button onclick="regradeLegacy(${index},review.good)">正确</button>
-      <button onclick="regradeLegacy(${index},review.bad)">错误</button>`;
+      <button class="error-button" onclick="regradeLegacy(${index},review.bad)">错误</button>`;
   } else {
-    actions = `<label class="error-check"><input type="checkbox" aria-label="${label} 标为错误"
-      ${mark === 'bad' ? 'checked' : ''} onchange="updateReviewDraft(${index},{status:this.checked ? review.bad : review.good})">错误</label>`;
+    actions = `<button type="button" class="error-button" aria-label="${label} 标为错误" aria-pressed="${mark === 'bad'}"
+      onclick="toggleReviewError(${index},this)">${mark === 'bad' ? '已标错' : '错误'}</button>`;
   }
   const noteLocked = readonly || mark === 'legacy';
   const memo = noteLocked && !comment ? '' : `<button class="memo ${comment ? 'has-note' : ''}" aria-label="${label} 备注"
@@ -214,6 +214,13 @@ function compactReviewRow(record, index) {
       <textarea rows="2" dir="auto" aria-label="${label} 备注内容" placeholder="记录原因或需要复查的地方"
         ${noteLocked ? 'readonly' : ''} oninput="editReviewNote(this)" onblur="saveReviewNote(this)">${esc(comment)}</textarea>
     </div>` : ''}</div>`;
+}
+
+function toggleReviewError(index, button) {
+  updateReviewDraft(index, {status:review.row(index).mark === 'bad' ? review.good : review.bad});
+  const marked = review.row(index).mark === 'bad';
+  button.setAttribute('aria-pressed', String(marked));
+  button.textContent = marked ? '已标错' : '错误';
 }
 
 function toggleReviewNote(index) {
@@ -265,7 +272,7 @@ function updateReviewDraft(index, patch) {
 
 function updateReviewSummary() {
   const {total, position, readonly, good} = review;
-  const {done, drafts, pending, revise, bad, good:correct, needsDecision, next} = review.summary();
+  const {done, drafts, pending, pendingInResult, revise, bad, good:correct, needsDecision, next} = review.summary();
   $('#quality-done').textContent = done;
   $('#review-drafts').textContent = drafts ? ' · '+drafts+' 条草稿待确认' : '';
   showSync();
@@ -275,22 +282,28 @@ function updateReviewSummary() {
   back.hidden = !Number.isInteger(position.last) || position.last < 0 || position.last >= total;
   if (!back.hidden) back.textContent = '回看第 ' + (position.last+1) + ' 条';
   if (readonly) return;
-  $('#jump-pending').disabled = done >= total;
+  $('#jump-pending').disabled = done >= total || !pendingInResult;
   const button = $('#confirm-review');
   if (needsDecision !== undefined) {
     button.textContent = '复核第 ' + (needsDecision+1) + ' 条';
   } else if (pending) {
     button.textContent = revise ? (next ? '保存改判并继续' : '保存改判') : (next ? '确认本页并继续' : '确认本页');
   } else {
-    button.textContent = '已全部确认';
+    button.textContent = done === total ? '已全部确认' : '此类已审完';
   }
-  button.hidden = !pending && done !== total;
+  button.hidden = !pending && done !== total && pendingInResult;
   button.disabled = !pending;
 }
 
 function changeReviewPage(page, filter) {
   if (confirmingReview || !leaveForm()) return;
   review.move(page, filter);
+  renderReview();
+}
+
+function changeOriginalResult(result) {
+  if (confirmingReview || !leaveForm()) return;
+  review.filterResult(result);
   renderReview();
 }
 
@@ -301,7 +314,7 @@ function renderReview(target) {
   const row = target == null ? null : $('#quality-row-'+target);
   if (row) {
     row.classList.add('returned');
-    row.querySelector('.quality-actions :is(input, button)')?.focus({preventScroll:true});
+    row.querySelector('.quality-actions button')?.focus({preventScroll:true});
     row.scrollIntoView({block:'center'});
   }
   rememberReview(list);
@@ -331,7 +344,7 @@ async function confirmReviewPage() {
   showSync();
   const key = decisionKey(module);
   try {
-    const {target, complete, needsDecision} = await review.confirm({
+    const {target, complete, resultComplete, needsDecision} = await review.confirm({
       flushDrafts,
       savePage:changes => postEdits(current, key, changes)
     });
@@ -339,6 +352,7 @@ async function confirmReviewPage() {
     renderReview(target);
     if (needsDecision) toast('请先将历史草稿判为正确或错误');
     if (complete) toast(module+'已全部确认');
+    if (resultComplete) toast('「'+review.position.result+'」已审完，可切换其他处理结果');
   } catch (error) {
     if (error.status === 409) stalePeriod = true;
     toast(error.status || saveError ? error.message : '未收到确认结果，请在本页重试');
@@ -357,6 +371,7 @@ function importedQueue(data) {
   const queue = data.queues[module] || [];
   review = new ReviewPage({
     name:module, total:queue.length, entries:reviewEntries(module),
+    results:module === '反馈质量' ? [] : queue.map(record => record.result),
     readonly:current.status === '已完成', position:reviewPosition(reviewPositionKey())
   });
   return reviewMarkup(queue, true);
@@ -384,11 +399,24 @@ function reviewPager() {
   </nav>`;
 }
 
+function originalResultFilter() {
+  if (review.quality) return '';
+  const options = ReviewPage.resultTypes.map(result => {
+    const count = review.results.filter(value => value === result).length;
+    if (!count && result !== '通过' && result !== '未通过') return '';
+    const icon = resultIcons.get(result);
+    const label = icon ? icon.symbol + ' ' + result : result;
+    return `<option value="${result}" ${review.position.result === result ? 'selected' : ''} ${count ? '' : 'disabled'}>${label}（${count}）</option>`;
+  });
+  return `<select aria-label="原处理结果" onchange="changeOriginalResult(this.value)">
+    <option value="">全部处理结果</option>${options.join('')}</select>`;
+}
+
 function reviewMarkup(queue, restore = false) {
   const {position, visible, start, filters, bad, readonly, quality} = review;
   const rows = visible.map(index => compactReviewRow(queue[index], index));
   const options = filters.map(value => `<option value="${value}" ${value === position.filter ? 'selected' : ''}>${value === bad ? '错误' : value}</option>`);
-  const range = visible.length ? `${position.filter === '全部' ? '' : '筛选结果 '}第 ${start+1}–${start+visible.length} 条` : '没有匹配记录';
+  const range = visible.length ? `${position.filter === '全部' && !position.result ? '' : '筛选结果 '}第 ${start+1}–${start+visible.length} 条` : '没有匹配记录';
   const view = review;
   queueMicrotask(() => {
     if (view !== review || !$('.quality-scroll')) return;
@@ -405,9 +433,10 @@ function reviewMarkup(queue, restore = false) {
     } else if (position.top) list.scrollTop = position.top;
     rememberReview(list);
   });
-  return `<div class="panel quality-panel ${quality ? '' : 'content-review'}">
+  return `<div class="panel quality-panel ${quality ? '' : 'content-review'}" data-module="${esc(module)}">
     <div class="row review-tools"><h2>${module}</h2>
       <small aria-live="polite">已确认 <span id="quality-done"></span> / ${queue.length} 条<span id="review-drafts"></span></small>
+      ${originalResultFilter()}
       <select aria-label="检查状态" onchange="changeReviewPage(0,this.value)">${options.join('')}</select>
       ${readonly ? '' : '<button id="jump-pending" onclick="jumpPending()">下一条待审</button>'}
     </div>

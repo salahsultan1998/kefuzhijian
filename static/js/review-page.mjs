@@ -5,12 +5,13 @@ function confirmed(entry) {
 
 export class ReviewPage {
   static sizes = [10, 20, 50, 100];
+  static resultTypes = ['通过', '未通过', '删除', '无操作', '其他'];
 
   static decisions(entries) {
     return Object.fromEntries(Object.entries(entries).filter(([, entry]) => confirmed(entry)));
   }
 
-  constructor({name, total, entries, position = {}, readonly = false}) {
+  constructor({name, total, entries, results = [], position = {}, readonly = false}) {
     this.total = total;
     this.entries = entries;
     this.readonly = readonly;
@@ -18,6 +19,11 @@ export class ReviewPage {
     this.good = this.quality ? '合格' : '正常';
     this.bad = this.quality ? '不合格' : '错误';
     this.filters = ['全部', '待检查', this.good, this.bad];
+    this.results = this.quality ? [] : results.map(value => {
+      const result = (value || '').trim();
+      return ReviewPage.resultTypes.includes(result) ? result : '其他';
+    });
+    if (this.quality || !this.results.includes(position.result)) delete position.result;
     this.position = position;
     if (!ReviewPage.sizes.includes(position.size)) {
       // Positions saved before page sizes were selectable used 20 rows.
@@ -37,10 +43,21 @@ export class ReviewPage {
     return {mark, comment:value?.comment || '', status:value?.status, confirmed:confirmed(entry)};
   }
 
+  #matchesResult(index) {
+    return !this.position.result || this.results[index] === this.position.result;
+  }
+
+  filterResult(result) {
+    if (this.saving) return;
+    this.position.result = this.results.includes(result) ? result : undefined;
+    this.move(0);
+  }
+
   #indexes() {
     const {filter} = this.position;
     const indexes = [];
     for (let i = 0; i < this.total; i++) {
+      if (!this.#matchesResult(i)) continue;
       const entry = this.entries[i];
       if (filter === '全部' || (filter === '待检查' ? !confirmed(entry) : (entry?.draft || entry)?.status === filter))
         indexes.push(i);
@@ -85,13 +102,16 @@ export class ReviewPage {
   }
 
   returnTo(index) {
+    if (this.saving) return;
+    if (!this.#matchesResult(index)) delete this.position.result;
     return this.move(Math.floor(index / this.position.size), '全部', index);
   }
 
   jumpPending() {
     for (let step = 1; step <= this.total; step++) {
       const index = (this.cursor + step) % this.total;
-      if (!confirmed(this.entries[index])) return this.returnTo(index);
+      if (this.#matchesResult(index) && !confirmed(this.entries[index]))
+        return this.move(0, this.position.filter === '待检查' ? '待检查' : '全部', index);
     }
   }
 
@@ -113,6 +133,8 @@ export class ReviewPage {
       done:records.filter(confirmed).length,
       drafts:records.filter(entry => entry.draft).length,
       pending:pending.length,
+      pendingInResult:!this.position.result || this.results.some((_, i) =>
+        this.#matchesResult(i) && !confirmed(this.entries[i])),
       revise:pending.length > 0 && pending.every(index => this.entries[index]?.status),
       bad:marks.filter(mark => mark === 'bad').length,
       good:marks.filter(mark => mark === 'ok').length,
@@ -152,7 +174,12 @@ export class ReviewPage {
     const indexes = this.#indexes();
     const offset = indexes.findIndex(index => index > this.cursor);
     if (offset >= 0) this.move(Math.floor(offset / pos.size));
-    else if (this.summary().done < this.total) return {target:this.jumpPending()};
+    else if (this.summary().done < this.total) {
+      const target = this.jumpPending();
+      if (target !== undefined) return {target};
+      this.move(pos.page);
+      return {resultComplete:true};
+    }
     else {
       this.move(pos.page, indexes.length ? pos.filter : '全部');
       return {complete:true};

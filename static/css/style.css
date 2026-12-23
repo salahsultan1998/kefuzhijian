@@ -622,7 +622,14 @@ main:has(.grade-panel) { max-width: 1560px; }
 
 /* The review list scrolls independently. Summary and page actions remain in the flow. */
 .period-page:has(.quality-panel) {
+    display: flex;
+    flex-direction: column;
     padding-bottom: 16px;
+}
+.period-page #content:has(> .quality-panel) {
+    flex: 1;
+    min-height: 380px;
+    contain: size;
 }
 .period-page #content > .panel.quality-panel {
     --review-ink: #536672;
@@ -633,8 +640,7 @@ main:has(.grade-panel) { max-width: 1560px; }
     container-type: inline-size;
     display: flex;
     flex-direction: column;
-    max-height: max(380px, calc(100vh - 224px));
-    max-height: max(380px, calc(100dvh - 224px));
+    max-height: 100%;
     padding: 0;
     font-size: 14px;
     line-height: 1.5;
@@ -652,14 +658,6 @@ main:has(.grade-panel) { max-width: 1560px; }
 .quality-panel h2 { margin: 0; font-size: 18px; font-weight: 600; }
 .review-tools small { margin-right: auto; }
 .quality-panel :is(.review-pager, .review-summary, small) { font-size: 13px; color: var(--review-ink); }
-.error-check {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    margin: 0;
-    white-space: nowrap;
-    cursor: pointer;
-}
 .review-tools select { width: auto; cursor: pointer; }
 .review-tools :is(select, button), .review-pages button {
     min-height: 36px;
@@ -684,12 +682,12 @@ main:has(.grade-panel) { max-width: 1560px; }
 .quality-scroll > p { margin: 24px 0; text-align: center; }
 .quality-line {
     display: grid;
-    grid-template-columns: 48px minmax(0,1fr) minmax(0,1.24fr) 124px;
+    grid-template-columns: 48px minmax(0,1fr) minmax(0,1.24fr) 154px;
     align-items: start;
     gap: 8px 12px;
     padding: 8px 16px;
 }
-.content-review .quality-line { grid-template-columns: 48px minmax(0,2fr) minmax(104px,.75fr) 124px; }
+.content-review .quality-line { grid-template-columns: 48px minmax(0,2fr) minmax(104px,.75fr) 154px; }
 .quality-line[data-index] + .quality-line { border-top: 1px solid var(--review-line); }
 .quality-labels {
     position: sticky;
@@ -711,15 +709,6 @@ main:has(.grade-panel) { max-width: 1560px; }
     color: var(--review-ink);
     font-size: 13px;
 }
-.error-check { min-height: 28px; font-size: inherit; color: inherit; }
-.error-check input {
-    width: 16px;
-    height: 16px;
-    margin: 0;
-    padding: 0;
-    cursor: pointer;
-    accent-color: var(--review-error);
-}
 .quality-actions button, #review-return {
     border: 0;
     background: transparent;
@@ -727,12 +716,24 @@ main:has(.grade-panel) { max-width: 1560px; }
     padding: 4px;
     text-underline-offset: 4px;
 }
-.quality-actions button:not(:disabled):hover, #review-return:not(:disabled):hover {
+.quality-actions button:not(.error-button):not(:disabled):hover, #review-return:not(:disabled):hover {
     text-decoration: underline;
     color: var(--review-accent);
 }
+.quality-actions .error-button {
+    width: 80px;
+    min-height: 36px;
+    border: 1px solid #e59b96;
+    background: #fff4f3;
+    color: #b52825;
+    font-size: 14px;
+    font-weight: 500;
+}
+.quality-actions .error-button:hover { background: #fce6e4; border-color: #b52825; }
+.quality-actions .error-button[aria-pressed=true] { background: #c8332f; border-color: #c8332f; color: white; }
+.quality-actions .memo { width: 62px; min-height: 36px; }
 .quality-actions .memo[aria-expanded=true], .quality-actions .has-note { color: var(--review-accent); font-weight: 600; }
-.quality-line[data-mark=bad] .error-check, #review-counts span.has-errors { color: var(--review-error); font-weight: 600; }
+#review-counts span.has-errors { color: var(--review-error); font-weight: 600; }
 .review-note { grid-column: 2 / -1; }
 .review-note textarea { display: block; min-height: 56px; padding: 8px; font-size: 14px; resize: vertical; }
 .quality-text audio, .review-media { max-width: 100%; }
@@ -752,9 +753,9 @@ body:has(.image-preview[open]) { overflow: hidden; }
 }
 .audit-result svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .audit-result.pass { color: var(--review-accent); background: #e2f3ec; }
-.audit-result:is(.reject, .delete) { color: var(--review-error); background: #fce9e7; }
-.audit-result.delete svg { stroke-width: 2; }
+.audit-result.reject { color: var(--review-error); background: #fce9e7; }
 .review-media img { display: block; max-width: min(180px,100%); max-height: 112px; object-fit: contain; }
+[data-module="内容审核"] .review-media img { max-width: min(200px, 100%); max-height: 125px; }
 .review-meta { display: block; margin-top: 4px; }
 .quality-panel .review-summary { justify-content: space-between; padding: 12px 4px 8px; }
 .quality-panel .review-pages { padding-bottom: 4px; }
@@ -777,11 +778,8 @@ body:has(.image-preview[open]) { overflow: hidden; }
 }
 #confirm-review { padding-inline: 16px; min-height: 40px; font-weight: 500; }
 
-@media (max-width: 1023px) {
-    .period-page #content > .panel.quality-panel { max-height: max(380px, calc(100dvh - 268px)); }
-}
 @media (max-width: 540px) {
-    .period-page #content > .panel.quality-panel { max-height: max(412px, calc(100dvh - 292px)); }
+    .period-page #content:has(> .quality-panel) { min-height: 412px; }
 }
 @container (max-width: 660px) {
     .quality-labels { display: none; }
@@ -809,14 +807,22 @@ body:has(.image-preview[open]) { overflow: hidden; }
     #confirm-review { width: 100%; }
 }
 @media (pointer: coarse) {
-    .quality-panel :is(button, select, .error-check) { min-height: 44px; min-width: 44px; }
+    .quality-panel :is(button, select, .error-button, .memo) { min-height: 44px; min-width: 44px; }
     .review-note textarea { font-size: 16px; }
 }
 
-body:has(.period-shell) { background: white; }
+body:has(.period-shell) {
+    --rail-width: 240px;
+    --page-inset: clamp(20px,3vw,48px);
+    background: white;
+    display: grid;
+    grid-template: auto 1fr / minmax(0,1fr);
+    min-height: 100dvh;
+}
 body > header:has(.brand) { height: 64px; padding: 0 24px; }
 header #save-status { position: static; display: inline; background: transparent; border: 0; box-shadow: none; padding: 0 12px 0 0; }
-#app main.period-shell { display: grid; grid-template-columns: 240px minmax(0,1fr); max-width: none !important; min-height: calc(100vh - 64px); margin: 0; padding: 0; }
+#app:has(.period-shell) { display: grid; grid-template-columns: minmax(0,1fr); }
+#app main.period-shell { display: grid; grid-template-columns: var(--rail-width) minmax(0,1fr); max-width: none !important; margin: 0; padding: 0; }
 .period-rail { background: #f5f7f7; border-right: 1px solid #dce3e3; padding: 16px; }
 .period-rail nav { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
 .period-rail button { display: block; width: 100%; padding: 8px 12px; border: 0; background: transparent; text-align: left; font-size: 14px; }
@@ -825,11 +831,7 @@ header #save-status { position: static; display: inline; background: transparent
 .period-rail [aria-current=page] { color: #105e57; background: #deeeea; font-weight: 600; box-shadow: inset 3px 0 #16776f; }
 .rail-group { margin-top: 20px; }
 .rail-group small { display: block; padding: 0 12px 4px; font-size: 12px; color: #536669; }
-.period-page { min-width: 0; padding: 28px clamp(20px,3vw,48px) 48px; }
-.period-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; border-bottom: 1px solid #dce3e3; padding-bottom: 20px; margin-bottom: 24px; }
-.period-heading h1 { margin: 4px 0 0; font-size: 24px; line-height: 1.25; }
-.period-dates { color: #556773; font-size: 14px; font-variant-numeric: tabular-nums; }
-.period-dates span { margin-left: 8px; color: #12695f; }
+.period-page { min-width: 0; padding: 20px var(--page-inset) 48px; }
 .period-page #content > .panel { border: 0; border-radius: 0; margin-top: 0; padding: 0 0 16px; box-shadow: none; }
 .period-page #content { overflow-x: auto; }
 .period-page table { font-variant-numeric: tabular-nums; }
@@ -842,14 +844,13 @@ header #save-status { position: static; display: inline; background: transparent
 .speed-scroll details small { display: block; max-width: 168px; margin: 4px 0 0 auto; font-size: 13px; }
 .mobile-module { display: none; }
 @media(max-width:1023px){
- #app main.period-shell { grid-template-columns: minmax(0,1fr); align-content: start; }
+ #app main.period-shell { grid-template-columns: minmax(0,1fr); grid-template-rows: auto 1fr; }
  .period-rail { display:flex; align-items:center; justify-content:space-between; border:0; border-bottom:1px solid #dce3e3; padding:8px 16px; }
  .period-rail nav { display:none; }
  .period-rail .period-back { width:auto; }
  .mobile-module { display:flex; gap:8px; align-items:center; white-space:nowrap; margin:0; }
  .mobile-module select { width:auto; padding:6px; }
  .period-page { padding:20px 16px; }
- .period-heading { flex-wrap:wrap; gap:8px; }
  header .brand small { display:none; }
  header #save-status { font-size:11px; }
 }

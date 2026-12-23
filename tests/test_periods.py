@@ -225,18 +225,21 @@ class PeriodRoutes(unittest.TestCase):
         grades = self.grade_snapshot(key)
         positions = {
             '反馈质量': {'page': 0, 'size': 50, 'filter': '全部'},
-            '内容审核': {'page': 0, 'size': 20, 'filter': '待检查', 'anchor': 1, 'last': 1},
+            '内容审核': {'page': 0, 'size': 20, 'filter': '待检查', 'result': '未通过', 'anchor': 1, 'last': 1},
+            '封禁处理': {'page': 0, 'size': 10, 'filter': '正常', 'result': '删除'},
         }
         for module, pos in positions.items():
             body = {'module': module, 'position': pos}
             self.assertEqual(self.client.post(route, json=body).status_code, 200)
         self.assertEqual(self.session(2).post(route, json=body).status_code, 404)
         self.assertEqual(self.client.put('/api/state/review-position:' + key, json={'value': '{}'}).status_code, 409)
-        for change in [{'filter': '无法判断'}, {'size': 0}, {'page': -1}, {'last': True}]:
+        for change in [{'filter': '无法判断'}, {'result': '错误'}, {'size': 0}, {'page': -1}, {'last': True}]:
             invalid = {'module': '内容审核', 'position': {**positions['内容审核'], **change}}
             self.assertEqual(self.client.post(route, json=invalid).status_code, 400)
+        invalid = {'module': '反馈质量', 'position': {**positions['反馈质量'], 'result': '通过'}}
+        self.assertEqual(self.client.post(route, json=invalid).status_code, 400)
         resumed = self.session(1).get(url).json
-        self.assertEqual(resumed['progress'], {'lastModule': '内容审核', 'positions': positions})
+        self.assertEqual(resumed['progress'], {'lastModule': '封禁处理', 'positions': positions})
         self.assertEqual(resumed['period']['reviewSaved'], {'内容审核': edit['savedAt']})
         self.assertEqual(resumed['period']['revision'], edit['revision'])
         self.assertEqual(json.loads(resumed['state'][reviews]), draft)

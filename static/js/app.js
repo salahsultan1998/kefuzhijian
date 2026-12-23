@@ -36,6 +36,7 @@ function periodRow(period, index) {
 
 function showHome(archived = false) {
   current = null;
+  $('.period-heading').replaceChildren();
   history.replaceState(null, '', location.pathname);
   const rows = periods.map((p,i) => p.imported && Boolean(p.deleted) === archived ? periodRow(p,i) : '').join('');
   app.innerHTML = `<main class="period-list"><div class="row"><h1>${archived ? '已归档周期' : '考核周期'}</h1>
@@ -275,13 +276,16 @@ function workspace({justOpened = false} = {}) {
   history.replaceState(null, '', '#'+current.id+'/'+encodeURIComponent(module));
   try { localStorage.setItem('module:'+current.id, module); } catch { /* The URL still preserves this module. */ }
   const groups = [["质检", modules.slice(0,4)], ["绩效录入", modules.slice(4,8)], ["汇总", modules.slice(8)]];
+  $('.period-heading').innerHTML = `<h1>${esc(current.name)}</h1>
+    <span class="period-version">v${esc(current.version || 1)}</span>
+    <div class="period-dates">${esc(current.start)} 至 ${esc(current.end)}
+      <span>${current.status === '已完成' ? '已定稿 · 只读' : '进行中'}</span></div>`;
   app.innerHTML = `<main class="period-shell">
     <aside class="period-rail"><button class="period-back" onclick="home()">‹　周期列表</button>
       <nav aria-label="周期模块">${groups.map(([label, items]) => `<div class="rail-group"><small>${label}</small>
       ${items.map(m => `<button aria-current="${module===m?'page':'false'}" onclick="navigate('${m}')">${m}</button>`).join("")}</div>`).join("")}</nav>
       <label class="mobile-module">当前模块<select onchange="navigate(this.value)">${modules.map(m=>`<option ${m===module?'selected':''}>${m}</option>`).join('')}</select></label>
-    </aside><div class="period-page"><div class="period-heading"><div><small>考核周期 · v${current.version || 1}</small><h1>${esc(current.name)}</h1></div>
-    <div class="period-dates">${esc(current.start)} 至 ${esc(current.end)} <span>${current.status === '已完成' ? '已定稿 · 只读' : '进行中'}</span></div></div>
+    </aside><div class="period-page">
     ${current.unassigned ? `<p role="alert" class="duplicate-note">这个旧版本有 ${current.unassigned} 条样本无法匹配客服，不能定稿或导出成绩。请核对名单后另建版本。</p>` : ''}
     <section id="content" aria-label="${esc(module)}"></section></div></main>`;
   renderContent(justOpened);
