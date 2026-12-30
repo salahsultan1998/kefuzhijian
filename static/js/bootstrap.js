@@ -49,7 +49,7 @@ function showSync() {
     const time = new Date(current.reviewSaved[module]).toLocaleTimeString('zh-CN', {hour12:false});
     const drafts = document.getElementById('review-drafts').textContent;
     syncLabel.textContent = (drafts ? '草稿已保存' : '审核已保存') + ' · ' + time;
-  } else syncLabel.textContent = '已同步';
+  } else syncLabel.textContent = '';
 }
 
 function markDraft(form) {

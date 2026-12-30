@@ -110,7 +110,7 @@ function gradesView() {
     <div class="grade-tools"><button onclick="exportGrades(this)" ${current.unassigned ? 'disabled' : ''}>导出成绩表</button>
       <button onclick="chooseReport()" ${current.unassigned ? 'disabled' : ''}>导出客服报告</button>
       ${locked ? '' : `<button class="primary" onclick="finalizePeriod()" ${grades.complete && !current.unassigned ? '' : 'disabled'}>定稿</button>`}</div></div>
-    <p class="muted">${speedDescription()}抽检得分按已确认的正确率计算。</p>
+    <details><summary>评分规则</summary>${speedDescription()}抽检得分按已确认的正确率计算。</details>
     <div class="grade-scroll" tabindex="0" aria-label="各项成绩，可横向滚动">${gradeTable(grades, !locked && !current.unassigned)}</div>
     ${!locked && !grades.complete ? '<p class="muted">完成所有审核、手动评分及必要的补录后，可定稿。</p>' : ''}
     ${overrideNotes(grades)}
@@ -167,7 +167,7 @@ function chooseReport() {
     <p>${period.agents.length} 位客服，每人一份阿语 PDF，打包为 ZIP。</p>
     <label><input type="radio" name="scope" value="errors" checked>仅错误明细（${errors} 条）</label>
     <label><input type="radio" name="scope" value="all">全部已确认明细（${checked} 条）</label>
-    <small>两种范围都含个人成绩和评分备注。未确认的抽检记录不导出。原文和备注保留原语言。</small>
+    <small>含个人成绩及评分备注，抽检原文和备注保留原语言。</small>
     <p role="alert" hidden></p>
     <div class="grade-tools"><button type="button">取消</button>
       <button class="primary" type="submit">生成并下载</button></div></form>`;

@@ -1,0 +1,132 @@
+body {
+  --ui-font: Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --data-font: "Times New Roman", "Songti SC", SimSun, serif;
+  font: 14px/1.6 var(--ui-font);
+  color: var(--ink);
+  background: var(--canvas);
+}
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand small { font-weight: 450; margin-left: 8px; color: var(--muted); }
+.audit-mark {
+  display: inline-grid; place-items: center; flex: none; width: 33px; height: 36px;
+  border-radius: 5px 5px 11px 5px; background: var(--deep); color: white;
+}
+.audit-mark::before {
+  content: ''; width: 15px; height: 8px; border: solid currentColor;
+  border-width: 0 0 3px 3px; transform: translateY(-2px) rotate(-45deg);
+}
+:where(button, input, textarea, select, summary, a):focus-visible {
+  outline: 3px solid var(--accent); outline-offset: 2px;
+}
+.primary { background: var(--accent-fill); border-color: var(--accent-fill); }
+.period-list { max-width: 1280px; margin: clamp(28px,5vw,72px) auto; }
+.ledger-heading { align-items: flex-end; margin-bottom: 30px; }
+.period-list h1, .signin h1 { font-size: clamp(28px,3vw,42px); font-weight: 650; line-height: 1.25; }
+.ledger-heading p, .ledger-empty p { margin: 8px 0 0; color: var(--muted); font-size: 15px; }
+.ledger { background: var(--paper); border: 1px solid var(--line); border-radius: 5px; }
+.ledger-filters { background: var(--mist); display: flex; gap: clamp(10px,3vw,38px); padding-inline: clamp(12px,2vw,28px); border-bottom: 1px solid var(--line); }
+.ledger-filters button {
+  border: 0; border-radius: 0; background: transparent; color: var(--muted);
+  padding: 16px 2px 13px; border-bottom: 3px solid transparent; font-size: 15px;
+}
+.ledger-filters [aria-pressed=true] { color: var(--accent); border-color: currentColor; font-weight: 650; }
+.ledger-filters span { font-size: 13px; font-variant-numeric: tabular-nums; }
+.ledger th { background: var(--paper); color: var(--muted); }
+.ledger :is(td,th):first-child { padding-left: 24px; }
+.ledger :is(td,th):last-child { padding-right: 24px; }
+.ledger td { font-size: 14px; font-variant-numeric: tabular-nums; }
+.ledger td b { font-size: 16px; }
+.ledger .period-actions { flex-wrap: wrap; }
+.ledger .period-actions button { padding: 6px 10px; font-size: 14px; }
+.ledger .delete-period { border-color: transparent; }
+.ledger-status { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--accent); }
+.ledger-status::before { content:''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.ledger-status.finalized { color: var(--muted); }
+.ledger-empty { padding: clamp(44px,8vw,92px) 18px; text-align: center; }
+.ledger-empty h2 { margin: 18px 0 0; font-size: 20px; }
+.sheet-icon { display: inline-block; width: 40px; height: 49px; border: 2px solid var(--accent-line); border-radius: 3px; box-shadow: 5px 5px var(--mist); }
+.sheet-icon::before { content:''; display:block; width:20px; height:2px; background:var(--accent-line); margin:12px auto; box-shadow:0 7px var(--accent-line),0 14px var(--accent-line); }
+.period-rail { background: var(--paper); }
+.period-rail .period-back { font-weight: 600; border-bottom: 1px solid var(--line); border-radius: 0; }
+.period-rail [aria-current=page] { color: var(--accent); background: var(--accent-soft); box-shadow: none; }
+.period-rail [aria-current=page]:hover { background: var(--accent-soft); }
+.signin { min-height: 100svh; display: grid; place-items: center; padding: 24px; }
+.signin-shell {
+  width: min(940px,100%); margin: 0; padding: 0; display: grid;
+  grid-template-columns: 1fr 1fr; background: var(--paper); border: 1px solid var(--line);
+  border-radius: 14px; overflow: hidden; box-shadow: 0 20px 60px #45141412;
+}
+.signin-cover {
+  position: relative; isolation: isolate; overflow: hidden; background: var(--deep);
+  color: white; padding: clamp(28px,4vw,58px); min-height: 510px;
+}
+.signin-cover .audit-mark { background: #fff; color: var(--deep); }
+.signin-cover h2 { margin-top: 48px; font-size: clamp(26px,3vw,38px); font-weight: 550; }
+.sample-sheet {
+  position: absolute; bottom: -28px; right: 14%; width: 66%; padding: 24px 24px 44px;
+  transform: rotate(-7deg); background: var(--paper); color: var(--ink);
+  border-radius: 3px; box-shadow: 10px 10px #0003;
+}
+.sample-sheet strong { display: block; border-bottom: 2px solid; padding-bottom: 12px; font-size: 21px; }
+.sample-sheet div { display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--line); padding: 9px 0; font-size: 14px; }
+.sample-sheet i { display:grid; place-items:center; width:18px; height:18px; border:1px solid var(--muted); font-style:normal; line-height:1; }
+.signin-form { align-self: center; padding: clamp(28px,4vw,58px); }
+.signin h1 { margin: 0 0 28px; font-size: 30px; }
+.signin-form input { min-height: 45px; }
+.signin-form .primary { width: 100%; margin-top: 24px; }
+.demo-account { margin: 20px 0 0; padding-left: 14px; border-left: 3px solid var(--line); color: var(--muted); font-size: 14px; }
+.signin-error { color: var(--danger); }
+@media(max-width:760px) {
+  .ledger-heading { align-items: flex-start; gap: 14px; margin-bottom: 18px; }
+  .ledger tbody tr { padding: 14px; }
+  .ledger :is(td,th):first-child, .ledger :is(td,th):last-child { padding-inline: 4px; }
+  .ledger td[data-label]::before { content: attr(data-label); margin-right: 10px; color: var(--muted); }
+  .ledger .period-actions { justify-content: start; }
+}
+@media(max-width:640px) {
+  .signin { padding: 16px; }
+  .signin-shell { max-width: 440px; grid-template-columns: minmax(0,1fr); }
+  .signin-cover { min-height: auto; padding: 23px; }
+  .signin-cover h2 { font-size: 17px; margin: 12px 0 0; }
+  .sample-sheet { width: 38%; right: -8%; bottom: -62px; padding: 12px; opacity: .8; }
+  .sample-sheet strong { font-size: 14px; }
+  .sample-sheet div { padding: 3px 0; font-size: 11px; }
+  .signin-form { padding: 24px; }
+}
+.signin-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 28px; }
+.signin-heading h1 { margin: 0; }
+
+body > header:has(.brand) {
+  background: var(--deep); color: white; border-bottom: 0; min-height: 54px;
+}
+header .brand { font-weight: 500; }
+header .audit-mark { border: 1px solid #ffffff70; }
+header .brand small, header .save-tools #save-status,
+header .period-dates, header .period-dates span { color: #fff; }
+header .period-dates span::before { background: currentColor; }
+header .period-version, header .save-tools :is(button, select) {
+  color: white; background: #ffffff1a; border-color: #ffffff70; border-radius: 4px;
+}
+header .save-tools :is(button, select):hover { background: #ffffff30; }
+header .save-tools select option { color: var(--ink); background: var(--paper); }
+header :focus-visible { outline: 2px solid white; outline-offset: 2px; }
+header .save-tools:has(#retry-save:not([hidden])) #save-status { color: #ffdfab; }
+tbody, .quality-text { font-family: var(--data-font); color: var(--muted); }
+tbody :is(button, input, select, textarea, summary, small), .ledger-status { font-family: var(--ui-font); }
+thead th, .quality-labels { background: var(--paper); color: var(--muted); font-weight: 550; }
+
+.appearance { display: inline-flex; align-items: center; padding: 2px; border-radius: 8px; background: var(--mist); }
+.appearance svg, .signout svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.appearance button, body header .save-tools :is(.appearance button, .signout) {
+  display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 0; border-radius: 6px; color: inherit; background: transparent;
+}
+.appearance button:hover { background: var(--paper); }
+.appearance [aria-pressed=true] { background: var(--paper); box-shadow: 0 1px 3px #0002; }
+header .appearance { background: #0002; }
+body header .save-tools .appearance [aria-pressed=true] { background: white; color: var(--deep); }
+body header .save-tools :is(.appearance button:not([aria-pressed=true]), .signout):hover { background: #ffffff26; }
+header .save-tools #save-status:empty { display: none; }
+@media (pointer: coarse) {
+  .appearance button, body header .save-tools :is(.appearance button, .signout) { width: 40px; height: 44px; }
+}

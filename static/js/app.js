@@ -24,28 +24,44 @@ function localTime(value) {
 function periodRow(period, index) {
   const files = period.files?.map(esc).join('<br>') || '旧周期未记录文件名';
   const action = period.deleted ? '' :
-    `<button onclick="openPeriod(${index})">${period.status === '已完成' ? '查看定稿' : '继续'}</button>`;
+    `<button onclick="openPeriod(${index})">${period.status === '已完成' ? '查看定稿' : '继续质检'}</button>`;
   return `<tr><td><b>${esc(period.name)}</b> <small>v${period.version || 1}</small>
     <details><summary>来源文件</summary>${files}</details></td>
-    <td>${esc(period.start)} 至 ${esc(period.end)}</td><td>${localTime(period.created)}</td>
-    <td>${period.status === '已完成' ? '已定稿' : '进行中'}</td>
+    <td data-label="考核日期">${esc(period.start)} 至 ${esc(period.end)}</td><td data-label="创建时间">${localTime(period.created)}</td>
+    <td><span class="ledger-status ${period.status === '已完成' ? 'finalized' : ''}">${period.status === '已完成' ? '已定稿' : '进行中'}</span></td>
     <td><div class="period-actions">${action}
     <button onclick="archivePeriod(${index})">${period.deleted ? '恢复' : '归档'}</button>
     <button class="delete-period" onclick="deletePeriod(${index})">删除</button></div></td></tr>`;
 }
 
-function showHome(archived = false) {
+function showHome(archived = false, filter = '全部') {
   current = null;
   $('.period-heading').replaceChildren();
   history.replaceState(null, '', location.pathname);
-  const rows = periods.map((p,i) => p.imported && Boolean(p.deleted) === archived ? periodRow(p,i) : '').join('');
-  app.innerHTML = `<main class="period-list"><div class="row"><h1>${archived ? '已归档周期' : '考核周期'}</h1>
+  const entries = periods.map((period, index) => ({period, index}))
+    .filter(({period}) => period.imported && Boolean(period.deleted) === archived);
+  const groups = {
+    '全部': entries,
+    '进行中': entries.filter(({period}) => period.status !== '已完成'),
+    '已定稿': entries.filter(({period}) => period.status === '已完成')
+  };
+  const rows = groups[filter].map(({period, index}) => periodRow(period, index)).join('');
+  app.innerHTML = `<main class="period-list"><div class="row ledger-heading">
+    <h1>${archived ? '已归档周期' : '考核周期'}</h1>
     <div class="period-actions"><button onclick="showHome(${!archived})">${archived ? '返回列表' : '查看归档'}</button>
     ${archived ? '' : '<button class="primary" onclick="create()">创建周期</button>'}</div></div>
-    <div class="panel">${rows ? `<div class="table-scroll"><table><thead><tr><th>周期与版本</th><th>考核日期</th>
+    <section class="ledger" aria-label="周期列表"><div class="ledger-filters" role="group" aria-label="按周期状态筛选">
+    ${Object.entries(groups).map(([name, group]) => `<button aria-pressed="${name === filter}" data-filter="${name}">${name} <span>${group.length}</span></button>`).join('')}</div>
+    ${rows ? `<div class="table-scroll"><table><thead><tr><th>周期与版本</th><th>考核日期</th>
       <th>创建时间</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>` :
-      `<p>${archived ? '暂无归档周期' : '选择用户反馈 CSV 和审核明细 Excel，创建第一个考核周期。'}</p>`}</div>
-    ${archived ? '<p class="muted">归档保留原有样本、判定与分数。恢复后可从周期列表重新打开。</p>' : ''}</main>`;
+      `<div class="ledger-empty"><span class="sheet-icon" aria-hidden="true"></span><h2>${entries.length ? '暂无' + filter + '周期' : archived ? '暂无归档周期' : '尚未创建考核周期'}</h2>
+      ${!entries.length && !archived ? '<p>创建周期时，请准备用户反馈 CSV 和审核明细 Excel。</p>' : ''}</div>`}</section></main>`;
+  for (const button of app.querySelectorAll('[data-filter]')) {
+    button.onclick = () => {
+      showHome(archived, button.dataset.filter);
+      app.querySelector('[aria-pressed="true"]').focus();
+    };
+  }
 }
 
 async function home() {
@@ -130,8 +146,7 @@ function deletePeriod(index) {
 }
 
 function create() {
-  app.innerHTML = `<main class="create-page"><div class="create-heading"><h1>创建考核周期</h1>
-    <p class="muted">先核对日期、客服名单和抽检数量，再创建周期。</p></div>
+  app.innerHTML = `<main class="create-page"><div class="create-heading"><h1>创建考核周期</h1></div>
     <form class="panel create-form" id="upload-form">
       <div class="upload-pair">
         ${[['feedback','用户反馈','CSV','.csv'],['audit','审核明细','Excel','.xlsx,.xls']].map(([id,label,format,accept]) =>
@@ -197,7 +212,7 @@ function previewTable({preview, matches = []}) {
     <p class="muted">周期取自 CSV 文件名，缺少日期范围时按反馈日期确定。反馈按提交日、审核按处理日筛选。</p>
     <div class="table-scroll"><table><thead><tr><th>文件与实际记录日期</th><th>原始</th><th>名单命中</th><th>未命中</th>
     <th>越界</th><th>日期无效</th><th>排除合计</th><th>纳入</th></tr></thead><tbody>${summary}</tbody></table></div>
-    <p class="muted">名单未命中、越界和日期无效的记录已去重排除。反馈质量另排除 ${preview.ignored} 条 repeat / ignore。</p>
+    ${preview.ignored ? `<p class="muted">反馈质量另排除 ${preview.ignored} 条 repeat / ignore。</p>` : ''}
     <table><thead><tr><th>模块</th><th>有效抽样池</th><th>抽检条数</th></tr></thead><tbody>${modules}</tbody></table>
     ${preview.errors.map(message=>`<p role="alert">${esc(message)}</p>`).join('')}
     ${matches.length ? `<p class="duplicate-note">${matches.some(p=>p.sameFiles) ? '这两份文件已经导入过。' : '已有相同日期范围的周期。'}
@@ -346,7 +361,7 @@ function manualView() {
     return `<tr><th scope="row">${esc(name)}</th>${inputs.join('')}<td>${button}</td></tr>
       <tr id="agent-note-${index}" class="agent-note" hidden><td colspan="${columns.length+2}">
         <textarea rows="2" dir="auto" name="${esc(id)}-note" aria-label="${esc(name)} 备注内容"
-          placeholder="填写${esc(name)}的评分备注（选填）" ${locked ? 'readonly' : ''}
+          placeholder="选填" ${locked ? 'readonly' : ''}
           onchange="if(this.form.checkValidity()) manualSave()">${esc(note)}</textarea>
       </td></tr>`;
   });
@@ -354,7 +369,7 @@ function manualView() {
     <form id="manual-form" oninput="markDraft(this)" onsubmit="event.preventDefault();manualSave()">
     <table><thead><tr><th>客服</th>${headers}<th>备注</th></tr></thead><tbody>${rows.join('')}</tbody></table>
     ${saved.note ? `<details class="legacy-note"><summary>历史公共备注</summary><p dir="auto">${esc(saved.note)}</p></details>` : ''}
-    ${locked ? '' : '<div class="row manual-actions"><small>切换模块或返回列表时自动保存</small><button class="primary">保存分数与备注</button></div>'}</form></div>`;
+    ${locked ? '' : '<div class="row manual-actions"><button class="primary">保存分数与备注</button></div>'}</form></div>`;
 }
 
 function toggleAgentNote(button) {

@@ -123,9 +123,13 @@ const resultIcons = new Map([
 function auditResult(record) {
   const label = (record.result || '').trim();
   const icon = resultIcons.get(label);
-  const result = icon ? `<span role="img" class="audit-result ${icon.style}" title="${label}" aria-label="${label}">
+  return icon ? `<span role="img" class="audit-result ${icon.style}" title="${label}" aria-label="${label}">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon.path}"/></svg></span>` : esc(label || '（空）');
-  return result + (module === '封禁处理' && record.end ? `<small class="review-meta">封禁结束时间 ${esc(record.end)}</small>` : '');
+}
+
+function reviewTimeCell(label, value) {
+  return `<div class="review-time" dir="ltr"><span class="time-label">${label}</span>
+    <span>${esc(value || '—')}</span></div>`;
 }
 
 const reviewPositions = new Map();
@@ -207,11 +211,13 @@ function compactReviewRow(record, index) {
     aria-expanded="false" aria-controls="note-${index}" onclick="toggleReviewNote(${index})">${comment ? '已备注' : '备注'}</button>`;
   return `<div class="quality-line${confirmed ? ' confirmed' : ''}" id="quality-row-${index}" data-index="${index}" data-mark="${mark}">
     <span class="quality-number">${index+1}</span>
-    <div class="quality-text" dir="auto">${quality ? sourceText(record.text) : auditContent(record)}${quality ? '' : `<small class="review-meta">${esc(record.type)} · ${esc(record.time)}</small>`}</div>
+    <div class="quality-text" dir="auto">${quality ? sourceText(record.text) : auditContent(record)}${!quality && record.type ? `<small class="review-meta">${esc(record.type)}</small>` : ''}</div>
     <div class="quality-text" dir="auto">${quality ? esc(record.result || '（空）') : auditResult(record)}</div>
+    ${quality ? '' : reviewTimeCell('处理时间', record.time)}
+    ${module === '封禁处理' ? reviewTimeCell('封禁结束时间', record.end) : ''}
     <div class="quality-actions">${actions}${memo}</div>
     ${memo ? `<div class="review-note" id="note-${index}" hidden>
-      <textarea rows="2" dir="auto" aria-label="${label} 备注内容" placeholder="记录原因或需要复查的地方"
+      <textarea rows="2" dir="auto" aria-label="${label} 备注内容" placeholder="备注"
         ${noteLocked ? 'readonly' : ''} oninput="editReviewNote(this)" onblur="saveReviewNote(this)">${esc(comment)}</textarea>
     </div>` : ''}</div>`;
 }
@@ -441,7 +447,7 @@ function reviewMarkup(queue, restore = false) {
       ${readonly ? '' : '<button id="jump-pending" onclick="jumpPending()">下一条待审</button>'}
     </div>
     <div class="quality-scroll" data-key="${esc(reviewPositionKey())}" onscroll="rememberReview(this)">
-      <div class="quality-line quality-labels"><span>序号</span><span>${quality ? '玩家反馈' : module === '封禁处理' ? '举报内容' : '审核内容'}</span><span>${quality ? '客服回复' : '原处理结果'}</span><span>${readonly ? '检查结果' : '标记与备注'}</span></div>
+      <div class="quality-line quality-labels"><span>序号</span><span>${quality ? '玩家反馈' : module === '封禁处理' ? '举报内容' : '审核内容'}</span><span>${quality ? '客服回复' : '原处理结果'}</span>${quality ? '' : '<span>处理时间</span>'}${module === '封禁处理' ? '<span>封禁结束时间</span>' : ''}<span>${readonly ? '检查结果' : '标记与备注'}</span></div>
       ${rows.join('') || `<p class="muted">${queue.length ? '没有符合筛选条件的条目' : '本周期没有抽检样本'}</p>`}
     </div>
     <div class="review-summary" ${queue.length ? '' : 'hidden'}><small id="review-range">${range}<span id="review-resumed"></span></small>
